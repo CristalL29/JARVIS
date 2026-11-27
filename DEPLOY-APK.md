@@ -10,6 +10,8 @@ La geolocalización y la instalación PWA requieren un contexto seguro. `http://
 
 El botón usa `beforeinstallprompt` cuando Chrome lo proporciona; en otros navegadores muestra cómo instalar desde el menú. La PWA es instalable, pero no descarga un APK.
 
+Las instalaciones PWA existentes comprueban actualizaciones al abrir la app o volver a ella. Al publicar una versión con un service worker nuevo, la caché anterior se reemplaza y la interfaz se recarga para aplicar los recursos más recientes. Una TWA que apunta a esta web también recibe las actualizaciones publicadas sin reinstalar su APK. Si distribuyes un paquete Android independiente que incluye los recursos web, debes reconstruirlo y publicar/instalar una nueva versión de ese paquete.
+
 ## Generar APK/AAB con PWABuilder
 
 Una TWA (Trusted Web Activity) muestra tu PWA alojada dentro de Android. No incluye una copia autónoma del sitio: necesita el dominio HTTPS estable y un navegador Android compatible.

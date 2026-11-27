@@ -112,7 +112,7 @@ JARVIS/
 
 ## Publicación y Android
 
-GitHub Pages se publica automáticamente desde la rama `main` mediante GitHub Actions. En **Settings > Pages**, selecciona **GitHub Actions** como fuente de publicación; el workflow compila Vite y despliega `dist/` bajo `/JARVIS/`. También puedes ejecutar `npm run build` y publicar el contenido de `dist/` en un hosting estático con HTTPS. Para la instalación PWA y el empaquetado Android como TWA, consulta [DEPLOY-APK.md](./DEPLOY-APK.md) y [PWA-APK.md](./PWA-APK.md). El proyecto no lee sensores ni datos reales del vehículo.
+GitHub Pages se publica automáticamente desde la rama `main` mediante GitHub Actions. En **Settings > Pages**, selecciona **GitHub Actions** como fuente de publicación; el workflow compila Vite y despliega `dist/` bajo `/JARVIS/`. También puedes ejecutar `npm run build` y publicar el contenido de `dist/` en un hosting estático con HTTPS. La PWA comprueba actualizaciones al abrirse y al volver al primer plano; una versión nueva del service worker toma el control y recarga la interfaz para aplicar los recursos actualizados. Las instalaciones TWA muestran la misma web publicada y no necesitan reinstalarse para recibir cambios de la PWA. Para generar o actualizar un paquete Android independiente, consulta [DEPLOY-APK.md](./DEPLOY-APK.md) y [PWA-APK.md](./PWA-APK.md). El proyecto no lee sensores ni datos reales del vehículo.
 
 ## Contribuciones
 

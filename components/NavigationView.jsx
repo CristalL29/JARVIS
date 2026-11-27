@@ -4,6 +4,8 @@ import { MapContainer, Marker, Polyline, TileLayer, useMap } from 'react-leaflet
 import 'leaflet/dist/leaflet.css'
 
 const DEFAULT_CENTER = [19.4326, -99.1332]
+const OFF_ROUTE_DISTANCE_METERS = 55
+const OFF_ROUTE_FIXES_REQUIRED = 2
 const vehicleIcon = divIcon({ className: 'navigation-marker vehicle-marker', html: '<span></span>', iconSize: [30, 30], iconAnchor: [15, 15] })
 const destinationIcon = divIcon({ className: 'navigation-marker destination-marker', html: '<span></span>', iconSize: [30, 30], iconAnchor: [15, 15] })
 
@@ -53,19 +55,45 @@ function formatManeuver(step) {
   return `${label}${direction}${road}`
 }
 
-function getRouteProgress(location, route) {
-  if (!location || !route?.coordinates?.length) return 0
+function getRoutePosition(location, route) {
+  const coordinates = route?.coordinates || []
+  if (!location || !coordinates.length) return { distance: Infinity, progress: 0 }
 
+  const metersPerDegree = 111320
+  const longitudeScale = Math.cos(location.latitude * Math.PI / 180) * metersPerDegree
   let closestDistance = Infinity
   let progress = 0
-  route.coordinates.forEach((coordinate, index) => {
-    const distance = distanceBetween(location, { latitude: coordinate[0], longitude: coordinate[1] })
+
+  for (let index = 0; index < coordinates.length; index += 1) {
+    const coordinate = coordinates[index]
+    if (index === 0) {
+      const distance = distanceBetween(location, { latitude: coordinate[0], longitude: coordinate[1] })
+      if (distance < closestDistance) closestDistance = distance
+      continue
+    }
+
+    const previous = coordinates[index - 1]
+    const startX = (previous[1] - location.longitude) * longitudeScale
+    const startY = (previous[0] - location.latitude) * metersPerDegree
+    const endX = (coordinate[1] - location.longitude) * longitudeScale
+    const endY = (coordinate[0] - location.latitude) * metersPerDegree
+    const segmentX = endX - startX
+    const segmentY = endY - startY
+    const segmentLengthSquared = segmentX ** 2 + segmentY ** 2
+    const projection = segmentLengthSquared
+      ? Math.max(0, Math.min(1, -(startX * segmentX + startY * segmentY) / segmentLengthSquared))
+      : 0
+    const distance = Math.hypot(startX + segmentX * projection, startY + segmentY * projection)
+
     if (distance < closestDistance) {
       closestDistance = distance
-      progress = route.coordinateDistances[index]
+      const segmentStart = route.coordinateDistances[index - 1] || 0
+      const segmentEnd = route.coordinateDistances[index] ?? segmentStart
+      progress = segmentStart + (segmentEnd - segmentStart) * projection
     }
-  })
-  return progress
+  }
+
+  return { distance: closestDistance, progress }
 }
 
 async function findRoute(start, destination, signal) {
@@ -134,6 +162,8 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
   const [status, setStatus] = useState('')
   const routeRequestRef = useRef(null)
   const attemptedDestinationRef = useRef(null)
+  const offRouteFixesRef = useRef(0)
+  const isRecalculatingRef = useRef(false)
   const spokenMilestonesRef = useRef(new Set())
   const arrivalAnnouncedRef = useRef(false)
   const speechUtteranceRef = useRef(null)
@@ -152,7 +182,7 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
 
   useEffect(() => {
     if (!isNavigating || !route || !location) return
-    setProgress((current) => Math.max(current, getRouteProgress(location, route)))
+    setProgress((current) => Math.max(current, getRoutePosition(location, route).progress))
   }, [isNavigating, location, route])
 
   useEffect(() => {
@@ -166,6 +196,48 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
       .then((result) => { setProgress(0); setRoute(result); setStatus('Ruta calculada') })
       .catch((error) => { if (error.name !== 'AbortError') setStatus(error.message) })
   }, [destination, location])
+
+  useEffect(() => {
+    if (!isNavigating || !route || !destination || !location || isRecalculatingRef.current) {
+      offRouteFixesRef.current = 0
+      return
+    }
+
+    const { distance } = getRoutePosition(location, route)
+    const accuracy = Number.isFinite(location.accuracy) ? location.accuracy : 0
+    const offRouteThreshold = Math.max(OFF_ROUTE_DISTANCE_METERS, accuracy * 1.5)
+    offRouteFixesRef.current = distance > offRouteThreshold ? offRouteFixesRef.current + 1 : 0
+    if (offRouteFixesRef.current < OFF_ROUTE_FIXES_REQUIRED) return
+
+    const startLocation = { latitude: location.latitude, longitude: location.longitude }
+    const controller = new AbortController()
+    routeRequestRef.current?.abort()
+    routeRequestRef.current = controller
+    isRecalculatingRef.current = true
+    offRouteFixesRef.current = 0
+    setStatus('Desvío detectado; recalculando ruta…')
+
+    findRoute(startLocation, destination, controller.signal)
+      .then((result) => {
+        if (routeRequestRef.current !== controller) return
+        setRoute(result)
+        setProgress(getRoutePosition(startLocation, result).progress)
+        spokenMilestonesRef.current.clear()
+        arrivalAnnouncedRef.current = false
+        setStatus('Ruta actualizada. Continúa por la nueva ruta.')
+      })
+      .catch((error) => {
+        if (error.name !== 'AbortError' && routeRequestRef.current === controller) {
+          setStatus(error.message)
+        }
+      })
+      .finally(() => {
+        if (routeRequestRef.current === controller) {
+          routeRequestRef.current = null
+          isRecalculatingRef.current = false
+        }
+      })
+  }, [destination, isNavigating, location, route])
 
   const searchPlaces = async (event) => {
     event.preventDefault()
@@ -196,6 +268,8 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
 
   const chooseDestination = (place) => {
     routeRequestRef.current?.abort()
+    isRecalculatingRef.current = false
+    offRouteFixesRef.current = 0
     attemptedDestinationRef.current = null
     setIsNavigating(false)
     setProgress(0)
@@ -208,6 +282,8 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
 
   const clearDestination = () => {
     routeRequestRef.current?.abort()
+    isRecalculatingRef.current = false
+    offRouteFixesRef.current = 0
     attemptedDestinationRef.current = null
     setIsNavigating(false)
     setProgress(0)
@@ -320,9 +396,13 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
           <div className="navigation-guidance-controls">
             <button type="button" className="navigation-start" onClick={() => {
               if (!isNavigating) {
-                setProgress(getRouteProgress(location, route))
+                setProgress(getRoutePosition(location, route).progress)
                 spokenMilestonesRef.current.clear()
                 arrivalAnnouncedRef.current = false
+              } else {
+                routeRequestRef.current?.abort()
+                isRecalculatingRef.current = false
+                offRouteFixesRef.current = 0
               }
               setIsNavigating((active) => !active)
               setStatus(isNavigating ? 'Navegación finalizada.' : 'Navegación iniciada. Sigue las indicaciones de la ruta.')

@@ -134,7 +134,7 @@ function watchDeviceLocation(setSpeed, setLocationStatus, gpsState, setGpsActive
 
       gpsState.previousFix = currentFix
       gpsState.lastFixAt = Date.now()
-      setNavigationLocation({ latitude, longitude })
+      setNavigationLocation({ latitude, longitude, accuracy })
       if (!gpsState.lastWeatherLocationAt || Date.now() - gpsState.lastWeatherLocationAt >= 600000) {
         gpsState.lastWeatherLocationAt = Date.now()
         setWeatherLocation({ latitude, longitude })
@@ -307,9 +307,37 @@ function App() {
   useEffect(() => {
     if ('serviceWorker' in navigator && window.isSecureContext && import.meta.env.PROD) {
       const serviceWorkerUrl = `${import.meta.env.BASE_URL}service-worker.js`
-      navigator.serviceWorker.register(serviceWorkerUrl).catch((error) => {
-        console.error('No se pudo registrar el service worker.', error)
-      })
+      const serviceWorker = navigator.serviceWorker
+      let registration
+      let isReloading = false
+      const checkForUpdates = () => {
+        if (registration && document.visibilityState === 'visible') {
+          registration.update().catch((error) => {
+            console.error('No se pudo comprobar si hay actualizaciones.', error)
+          })
+        }
+      }
+      const reloadWhenUpdated = () => {
+        if (isReloading) return
+        isReloading = true
+        window.location.reload()
+      }
+
+      serviceWorker.addEventListener('controllerchange', reloadWhenUpdated)
+      document.addEventListener('visibilitychange', checkForUpdates)
+      serviceWorker.register(serviceWorkerUrl)
+        .then((currentRegistration) => {
+          registration = currentRegistration
+          checkForUpdates()
+        })
+        .catch((error) => {
+          console.error('No se pudo registrar el service worker.', error)
+        })
+
+      return () => {
+        serviceWorker.removeEventListener('controllerchange', reloadWhenUpdated)
+        document.removeEventListener('visibilitychange', checkForUpdates)
+      }
     }
   }, [])
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jarvis-shell-v1'
+const CACHE_NAME = 'jarvis-shell-v2'
 const APP_BASE_URL = self.registration.scope
 const BUILD_MANIFEST_URL = new URL('build-manifest.json', APP_BASE_URL).href
 
