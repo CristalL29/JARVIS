@@ -8,7 +8,12 @@ import SpotifyPlayer from './SpotifyPlayer.jsx'
 import YoutubePlayer from './YoutubePlayer.jsx'
 import { getChecklistAlerts, loadChecklistTasks, saveChecklistTasks, sendChecklistNotification } from './checklistService.js'
 import { getSpeedAlertTransition, SPEED_ALERT_THRESHOLD } from './speedAlerts.js'
-import { getVoiceDestination, getWakeWordCommand } from './voiceAssistant.js'
+import {
+  chooseReadingVoice,
+  getVoiceDestination,
+  getWakeWordCommand,
+  prepareSpeechText,
+} from './voiceAssistant.js'
 
 const assistantName = 'JARVIS'
 let pendingInstallPrompt = null
@@ -661,7 +666,7 @@ function App() {
   }
   const setReadingVoice = useCallback((utterance) => {
     utterance.lang = locale
-    const matchingVoice = window.speechSynthesis.getVoices().find((voice) => voice.lang.toLowerCase().startsWith(interfaceLanguage))
+    const matchingVoice = chooseReadingVoice(window.speechSynthesis, interfaceLanguage)
     if (matchingVoice) utterance.voice = matchingVoice
   }, [interfaceLanguage, locale])
   const speakWithReadingVoice = useCallback((text, onFinished) => {
@@ -670,8 +675,11 @@ function App() {
       return
     }
     window.speechSynthesis.cancel()
-    const utterance = new SpeechSynthesisUtterance(text)
+    const utterance = new SpeechSynthesisUtterance(prepareSpeechText(text))
     setReadingVoice(utterance)
+    utterance.rate = 0.94
+    utterance.pitch = 1.04
+    utterance.volume = 1
     let finished = false
     const finish = () => {
       if (finished) return
@@ -845,8 +853,11 @@ function App() {
     const pageSummary = getActiveScreenSummary()
     if (!pageSummary) return
     window.speechSynthesis.cancel()
-    const utterance = new SpeechSynthesisUtterance(pageSummary)
+    const utterance = new SpeechSynthesisUtterance(prepareSpeechText(pageSummary))
     setReadingVoice(utterance)
+    utterance.rate = 0.94
+    utterance.pitch = 1.04
+    utterance.volume = 1
     utterance.onend = () => setIsReading(false)
     utterance.onerror = () => setIsReading(false)
     setIsReading(true)
@@ -946,6 +957,11 @@ function App() {
       setVoiceStatus(t('El reconocimiento de voz no está disponible en este navegador.'))
       return
     }
+    if (!navigator.onLine) {
+      setVoiceStatus(t('Sin conexión. Jarvis retomará el reconocimiento cuando vuelva Internet.'))
+      scheduleVoiceRecognitionRestart(4000)
+      return
+    }
 
     const recognition = new Recognition()
     recognition.lang = locale
@@ -964,8 +980,19 @@ function App() {
     }
     recognition.onerror = (event) => {
       if (event.error === 'network') {
-        voiceRestartDelayRef.current = 3000
-        setVoiceStatus(t('El servicio de reconocimiento de voz no responde. Reintentando…'))
+        voiceRestartDelayRef.current = 4000
+        setVoiceStatus(t('El servicio de reconocimiento de voz no responde. Reintentando en unos segundos…'))
+        window.clearTimeout(voiceRestartTimerRef.current)
+        voiceRestartTimerRef.current = window.setTimeout(() => {
+          voiceRestartTimerRef.current = null
+          if (voiceRecognitionRef.current !== recognition) return
+          try {
+            recognition.stop()
+          } catch {
+            voiceRecognitionRef.current = null
+            scheduleVoiceRecognitionRestart(500)
+          }
+        }, 1500)
         return
       }
       if (event.error === 'no-speech') return

@@ -33,3 +33,35 @@ export function getVoiceDestination(command) {
   const match = patterns.map((pattern) => command.match(pattern)).find(Boolean)
   return match?.[1]?.trim().toLocaleLowerCase() || null
 }
+
+export function prepareSpeechText(text) {
+  return String(text || '')
+    .replace(/km\/h/gi, 'kilómetros por hora')
+    .replace(/km/g, 'kilómetros')
+    .replace(/GPS/g, 'G P S')
+    .replace(/(\d)\s*°C/g, '$1 grados Celsius')
+    .replace(/(\d)\s*°/g, '$1 grados')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/([.!?])\s*/g, '$1 ')
+    .trim()
+}
+
+export function chooseReadingVoice(speechSynthesis, language) {
+  if (!speechSynthesis?.getVoices) return null
+
+  const languagePrefix = String(language || 'es').toLowerCase()
+  const voices = speechSynthesis.getVoices()
+    .filter((voice) => voice.lang?.toLowerCase().startsWith(languagePrefix))
+
+  if (!voices.length) return null
+
+  const qualityScore = (voice) => {
+    const name = `${voice.name || ''} ${voice.voiceURI || ''}`.toLowerCase()
+    let score = voice.localService ? 2 : 0
+    if (/(natural|premium|neural|enhanced|google|microsoft)/.test(name)) score += 8
+    if (/(español|espanol|mexico|mexican|spanish)/.test(name)) score += 3
+    return score
+  }
+
+  return voices.sort((left, right) => qualityScore(right) - qualityScore(left))[0]
+}
