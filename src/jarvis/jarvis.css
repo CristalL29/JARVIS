@@ -1,0 +1,185 @@
+/* Los colores son variables: cámbialas para que Jarvis combine con tu app */
+.jarvis {
+  --j-fondo: #fbfbfa;
+  --j-texto: #1d1f23;
+  --j-suave: #565d69;
+  --j-linea: #d4d8de;
+  --j-acento: #1f4fd8;
+  --j-sobre-acento: #ffffff;
+  --j-usuario: #e6ecfb;
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.75rem;
+  font-family: inherit;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  color: var(--j-texto);
+}
+
+@media (prefers-color-scheme: dark) {
+  .jarvis {
+    --j-fondo: #1a1c21;
+    --j-texto: #eceef2;
+    --j-suave: #a4abb7;
+    --j-linea: #343944;
+    --j-acento: #8aa8ff;
+    --j-sobre-acento: #101218;
+    --j-usuario: #27304a;
+  }
+}
+
+.jarvis *,
+.jarvis *::before,
+.jarvis *::after {
+  box-sizing: border-box;
+}
+
+.jarvis :focus-visible {
+  outline: 3px solid var(--j-acento);
+  outline-offset: 2px;
+}
+
+.jarvis__abrir,
+.jarvis__primario,
+.jarvis__secundario {
+  min-height: 44px;
+  padding: 0 1rem;
+  border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.jarvis__abrir,
+.jarvis__primario {
+  border: 1px solid var(--j-acento);
+  background: var(--j-acento);
+  color: var(--j-sobre-acento);
+  font-weight: 600;
+}
+
+.jarvis__primario:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.jarvis__secundario {
+  border: 1px solid var(--j-linea);
+  background: transparent;
+  color: var(--j-texto);
+}
+
+.jarvis__panel {
+  display: flex;
+  flex-direction: column;
+  width: min(25rem, calc(100vw - 2rem));
+  height: min(36rem, calc(100vh - 6.5rem));
+  background: var(--j-fondo);
+  border: 1px solid var(--j-linea);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.16);
+  overflow: hidden;
+}
+
+.jarvis__cabecera {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--j-linea);
+}
+
+.jarvis__titulo {
+  flex: 1;
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.jarvis__mensajes {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.jarvis__vacio,
+.jarvis__estado {
+  margin: 0;
+  color: var(--j-suave);
+}
+
+.jarvis__msg p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.jarvis__msg--user {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 0.55rem 0.8rem;
+  border-radius: 10px;
+  background: var(--j-usuario);
+}
+
+.jarvis__msg--assistant {
+  align-self: flex-start;
+  max-width: 92%;
+}
+
+/* El registro de acciones deja claro qué hizo Jarvis en la app */
+.jarvis__acciones {
+  margin: 0.5rem 0 0;
+  padding: 0 0 0 0.75rem;
+  list-style: none;
+  border-left: 3px solid var(--j-acento);
+  color: var(--j-suave);
+  font-size: 0.88rem;
+}
+
+.jarvis__error {
+  margin: 0;
+  padding: 0.5rem 1rem;
+  border-top: 1px solid var(--j-linea);
+  color: #b3261e;
+}
+
+@media (prefers-color-scheme: dark) {
+  .jarvis__error {
+    color: #ffb4ab;
+  }
+}
+
+.jarvis__form {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-top: 1px solid var(--j-linea);
+}
+
+.jarvis__form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--j-linea);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.jarvis__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
