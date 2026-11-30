@@ -980,19 +980,20 @@ function App() {
     }
     recognition.onerror = (event) => {
       if (event.error === 'network') {
-        voiceRestartDelayRef.current = 4000
-        setVoiceStatus(t('El servicio de reconocimiento de voz no responde. Reintentando en unos segundos…'))
         window.clearTimeout(voiceRestartTimerRef.current)
-        voiceRestartTimerRef.current = window.setTimeout(() => {
-          voiceRestartTimerRef.current = null
-          if (voiceRecognitionRef.current !== recognition) return
-          try {
-            recognition.stop()
-          } catch {
-            voiceRecognitionRef.current = null
-            scheduleVoiceRecognitionRestart(500)
-          }
-        }, 1500)
+        voiceAssistantActiveRef.current = false
+        awaitingVoiceCommandRef.current = false
+        pendingVoiceReplyRef.current = ''
+        if (voiceRecognitionRef.current === recognition) {
+          voiceRecognitionRef.current = null
+        }
+        setIsVoiceAssistantActive(false)
+        setVoiceStatus(t('El servicio de reconocimiento no está disponible. Comprueba tu conexión, actualiza el navegador o vuelve a iniciar Jarvis por voz.'))
+        try {
+          recognition.abort()
+        } catch {
+          recognition.stop()
+        }
         return
       }
       if (event.error === 'no-speech') return
