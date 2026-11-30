@@ -5,13 +5,15 @@ JARVIS es un prototipo de tablero web adaptable para navegador y móvil. Reúne 
 ## Funciones
 
 - **Dashboard:** fecha y hora, clima actual y pronóstico de tres días, ubicación y velocidad estimada por GPS, y estado e historial de batería del dispositivo cuando el navegador lo admite.
-- **Navegación:** búsqueda de destinos, mapa y rutas en coche, con indicaciones de voz cuando el navegador las permite.
+- **Asistente de voz:** activa el micrófono desde el botón global y concede permiso para que JARVIS permanezca escuchando al cambiar de pestaña. Di “Jarvis” antes de una pregunta o comando; puede consultar la información disponible en el panel y buscar rutas habladas como “Jarvis, llévame a Culiacán”. Desactívalo desde el mismo botón. El reconocimiento depende del navegador, del idioma seleccionado y de una conexión compatible; solo responde con datos locales del panel y servicios que ya estén conectados, no es un modelo de conocimiento general.
+- **Navegación y accesibilidad por voz:** búsqueda de destinos, mapa y rutas en coche; lectura de giros, salida de ruta y llegada con síntesis de voz del navegador. Las indicaciones de voz se pueden activar o desactivar desde el tablero o la navegación.
 - **Mantenimiento:** lista de inspecciones con fechas, tareas completadas e historial; permite archivar tareas y solicitar recordatorios del navegador. Las tareas se guardan en el almacenamiento local del navegador.
 - **Almacenamiento:** biblioteca local en IndexedDB, con carpetas, filtros, búsqueda, vista previa, descarga y eliminación de archivos.
 - **Multimedia:** reproducción de archivos de audio locales y conexión opcional con Spotify.
 - **YouTube:** búsqueda y reproducción de videos incrustados. El inicio de sesión que muestra esta sección es una demostración; no autentica una cuenta de Google o YouTube.
 - **PWA:** se puede instalar desde navegadores compatibles y guarda una copia de la interfaz para facilitar la carga sin conexión. Las funciones que dependen de Internet siguen necesitando conexión.
-- **Idiomas, voz y apariencia:** selecciona entre 12 idiomas para la interfaz (español por defecto); la elección se guarda en el dispositivo y también se usa para los comandos de voz. Incluye lectura en voz alta y tema claro/oscuro cuando el navegador ofrece esas funciones.
+- **Idiomas, voz y apariencia:** selecciona entre 12 idiomas para la interfaz (español por defecto); la elección se guarda en el dispositivo y también se usa para los comandos de voz y los avisos hablados. Incluye lectura en voz alta y tema claro/oscuro cuando el navegador ofrece esas funciones.
+- **Alerta de velocidad:** con GPS y avisos por voz habilitados, anuncia una vez al alcanzar 80 km/h; solo vuelve a avisar después de bajar a 75 km/h o menos. El umbral evita repeticiones por variaciones pequeñas de la lectura; es fijo y no representa el límite legal de cada vía.
 
 La velocidad, ubicación y batería son las del dispositivo, no las del vehículo. El bloqueo de video de YouTube usa la velocidad estimada por el GPS del dispositivo y un estado de freno de estacionamiento fijo en el código; no recibe datos del vehículo ni constituye una función de seguridad.
 
@@ -19,7 +21,7 @@ La velocidad, ubicación y batería son las del dispositivo, no las del vehícul
 
 - Node.js `^20.19.0` o `>=22.12.0` (requisito de Vite 8).
 - npm y Git.
-- Navegador moderno. GPS, notificaciones e instalación PWA dependen del navegador y los permisos; la geolocalización y la PWA requieren HTTPS o `localhost`.
+- Navegador moderno. GPS, notificaciones, micrófono e instalación PWA dependen del navegador y los permisos; la geolocalización, el micrófono y la PWA requieren HTTPS o `localhost`.
 - Conexión a Internet para mapas, rutas, clima, Spotify y búsqueda de YouTube.
 
 ## Instalación y desarrollo
@@ -63,11 +65,14 @@ La compilación de producción queda en `dist/`. Hay pruebas del servicio de You
 
 ```bash
 node --test youtubeService.test.js
+node --test speedAlerts.test.js
+node --test voiceAssistant.test.js
 ```
 
 ## Uso y límites
 
-- **Dashboard y navegación:** concede permiso de ubicación. El clima usa Open-Meteo; la búsqueda de lugares usa Nominatim, el cálculo de rutas usa OSRM y el mapa carga mosaicos de OpenStreetMap. Las indicaciones habladas dependen de la síntesis de voz del navegador.
+- **Dashboard y navegación:** concede permiso de ubicación. El clima usa Open-Meteo; la búsqueda de lugares usa Nominatim, el cálculo de rutas usa OSRM y el mapa carga mosaicos de OpenStreetMap. Las indicaciones habladas dependen de la síntesis de voz del navegador. El ajuste compartido de avisos por voz se guarda en este dispositivo.
+- **Asistente de voz:** inicia la escucha mediante el botón del micrófono, que solicita acceso al micrófono; después puedes cambiar de pestaña sin apagarlo. Para evitar que JARVIS se escuche a sí mismo, la captura se pausa mientras responde y se reanuda automáticamente. El reconocimiento continuo no está disponible en todos los navegadores y puede depender de servicios de voz en línea; la aplicación no almacena audio, aunque el navegador puede procesarlo según sus propias políticas. Las respuestas generales se limitan a datos del panel, y las rutas requieren GPS y conexión a Internet.
 - **Mantenimiento:** crea tareas, marca las inspecciones completadas, edita fechas o archiva tareas. Los recordatorios requieren permiso de notificaciones. Los datos se guardan en el almacenamiento local del navegador.
 - **Almacenamiento:** los archivos seleccionados se guardan en IndexedDB en este navegador y dispositivo. El espacio disponible y la persistencia dependen del navegador; borrar los datos del sitio puede eliminarlos.
 - **Multimedia local:** permite seleccionar archivos para reproducirlos en el navegador; no se suben a un servicio.
@@ -97,6 +102,7 @@ JARVIS/
 ├── public/
 │   └── service-worker.js      # Caché de la interfaz
 ├── App.jsx                    # Vistas y estado principal
+├── speedAlerts.js             # Umbral e histéresis de alertas de velocidad por voz
 ├── SpotifyPlayer.jsx          # Reproductor de Spotify
 ├── spotifyAuth.js             # OAuth PKCE y gestión de sesión
 ├── YoutubePlayer.jsx          # Búsqueda y reproductor de YouTube

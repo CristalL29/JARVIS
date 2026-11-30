@@ -153,13 +153,12 @@ function MapControls({ location, route, t }) {
   </div>
 }
 
-function NavigationView({ location, speed, locationStatus, requestLocation, onSpeechActivity, t, locale }) {
+function NavigationView({ location, speed, locationStatus, requestLocation, onSpeechActivity, voiceEnabled, onVoiceEnabledChange, voiceDestinationRequest, t, locale }) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState([])
   const [destination, setDestination] = useState(null)
   const [route, setRoute] = useState(null)
   const [isNavigating, setIsNavigating] = useState(false)
-  const [voiceEnabled, setVoiceEnabled] = useState(true)
   const [progress, setProgress] = useState(0)
   const [isSearching, setIsSearching] = useState(false)
   const [status, setStatus] = useState('')
@@ -170,13 +169,54 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
   const spokenMilestonesRef = useRef(new Set())
   const arrivalAnnouncedRef = useRef(false)
   const speechUtteranceRef = useRef(null)
+  const speechFinishRef = useRef(null)
+  const voiceEnabledRef = useRef(voiceEnabled)
+  const voiceStartNavigationRef = useRef(false)
+  const handledVoiceRequestRef = useRef(null)
+
+  const announce = useCallback((message, onFinished) => {
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+      setStatus('Este navegador no permite indicaciones por voz.')
+      onFinished?.()
+      return
+    }
+
+    window.speechSynthesis.cancel()
+    onSpeechActivity(false)
+    const utterance = new SpeechSynthesisUtterance(message)
+    utterance.lang = locale
+    const finish = () => {
+      if (speechUtteranceRef.current !== utterance) return
+      speechUtteranceRef.current = null
+      const finishCallback = speechFinishRef.current
+      speechFinishRef.current = null
+      onSpeechActivity(false)
+      finishCallback?.()
+    }
+    utterance.onend = finish
+    utterance.onerror = finish
+    speechUtteranceRef.current = utterance
+    speechFinishRef.current = onFinished
+    onSpeechActivity(true)
+    try {
+      window.speechSynthesis.speak(utterance)
+    } catch (error) {
+      finish()
+      setStatus(error.message || 'No se pudo reproducir la indicación de voz.')
+    }
+  }, [locale, onSpeechActivity])
 
   useEffect(() => () => {
     routeRequestRef.current?.abort()
     window.speechSynthesis?.cancel()
     speechUtteranceRef.current = null
+    speechFinishRef.current = null
     onSpeechActivity(false)
   }, [onSpeechActivity])
+
+  useEffect(() => {
+    voiceEnabledRef.current = voiceEnabled
+  }, [voiceEnabled])
 
   useEffect(() => {
     spokenMilestonesRef.current.clear()
@@ -196,9 +236,28 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
     routeRequestRef.current = controller
     setStatus('Calculando ruta…')
     findRoute(location, destination, controller.signal)
-      .then((result) => { setProgress(0); setRoute(result); setStatus('Ruta calculada') })
-      .catch((error) => { if (error.name !== 'AbortError') setStatus(error.message) })
-  }, [destination, location])
+      .then((result) => {
+        const shouldStartNavigation = voiceStartNavigationRef.current
+        voiceStartNavigationRef.current = false
+        setProgress(0)
+        setRoute(result)
+        setStatus('Ruta calculada')
+        if (shouldStartNavigation) {
+          setIsNavigating(true)
+          const firstStep = result.steps.find((step) => step.maneuver?.type !== 'depart')
+          if (voiceEnabledRef.current && (!firstStep || firstStep.cumulativeDistance > 700)) {
+            announce(t('Ruta calculada. Comenzando indicaciones.'))
+          }
+        }
+      })
+      .catch((error) => {
+        if (error.name === 'AbortError') return
+        const shouldStartNavigation = voiceStartNavigationRef.current
+        voiceStartNavigationRef.current = false
+        setStatus(error.message)
+        if (shouldStartNavigation && voiceEnabledRef.current) announce(t(error.message))
+      })
+  }, [announce, destination, location, t])
 
   useEffect(() => {
     if (!isNavigating || !route || !destination || !location || isRecalculatingRef.current) {
@@ -223,11 +282,17 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
     findRoute(startLocation, destination, controller.signal)
       .then((result) => {
         if (routeRequestRef.current !== controller) return
+        const rerouteProgress = getRoutePosition(startLocation, result).progress
+        const nextRouteStep = result.steps.find((step) => step.maneuver?.type !== 'depart'
+          && step.cumulativeDistance >= rerouteProgress - 20)
         setRoute(result)
-        setProgress(getRoutePosition(startLocation, result).progress)
+        setProgress(rerouteProgress)
         spokenMilestonesRef.current.clear()
         arrivalAnnouncedRef.current = false
         setStatus('Ruta actualizada. Continúa por la nueva ruta.')
+        if (voiceEnabledRef.current && (!nextRouteStep || nextRouteStep.cumulativeDistance - rerouteProgress > 700)) {
+          announce(t('Desvío detectado. Ruta actualizada; continúa por la nueva ruta.'))
+        }
       })
       .catch((error) => {
         if (error.name !== 'AbortError' && routeRequestRef.current === controller) {
@@ -240,40 +305,14 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
           isRecalculatingRef.current = false
         }
       })
-  }, [destination, isNavigating, location, route])
+  }, [announce, destination, isNavigating, location, route, t])
 
-  const searchPlaces = async (event) => {
-    event.preventDefault()
-    const search = query.trim()
-    if (!search) return
-    setIsSearching(true)
-    setStatus('Buscando destinos…')
-    setResults([])
-    try {
-      const params = new URLSearchParams({ q: search, format: 'jsonv2', limit: '5' })
-      const response = await fetch(`https://nominatim.openstreetmap.org/search?${params}`)
-      if (!response.ok) throw new Error('No se pudo buscar el destino. Inténtalo de nuevo.')
-      const places = await response.json()
-      setResults(places.map((place) => ({
-        place_id: place.place_id,
-        name: place.name || place.display_name.split(',')[0],
-        address: place.display_name,
-        latitude: Number(place.lat),
-        longitude: Number(place.lon),
-      })))
-      setStatus(places.length ? '' : 'No se encontraron destinos para esa búsqueda.')
-    } catch (error) {
-      setStatus(error.message || 'No se pudo conectar con el buscador de lugares.')
-    } finally {
-      setIsSearching(false)
-    }
-  }
-
-  const chooseDestination = (place) => {
+  const chooseDestination = useCallback((place, startNavigation = false) => {
     routeRequestRef.current?.abort()
     isRecalculatingRef.current = false
     offRouteFixesRef.current = 0
     attemptedDestinationRef.current = null
+    voiceStartNavigationRef.current = startNavigation
     setIsNavigating(false)
     setProgress(0)
     setDestination(place)
@@ -281,7 +320,57 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
     setResults([])
     setQuery(place.name)
     setStatus(location ? 'Calculando ruta…' : 'Activa el GPS para calcular la ruta.')
+  }, [location])
+
+  const searchPlacesByQuery = useCallback(async (search, startNavigation = false) => {
+    const trimmedSearch = search.trim()
+    if (!trimmedSearch) return
+    setIsSearching(true)
+    setStatus('Buscando destinos…')
+    setResults([])
+    try {
+      const params = new URLSearchParams({ q: trimmedSearch, format: 'jsonv2', limit: '5' })
+      const response = await fetch(`https://nominatim.openstreetmap.org/search?${params}`)
+      if (!response.ok) throw new Error('No se pudo buscar el destino. Inténtalo de nuevo.')
+      const places = await response.json()
+      const mappedPlaces = places.map((place) => ({
+        place_id: place.place_id,
+        name: place.name || place.display_name.split(',')[0],
+        address: place.display_name,
+        latitude: Number(place.lat),
+        longitude: Number(place.lon),
+      }))
+      setResults(mappedPlaces)
+      setStatus(mappedPlaces.length ? '' : 'No se encontraron destinos para esa búsqueda.')
+      if (startNavigation && voiceEnabledRef.current) {
+        if (!mappedPlaces.length) {
+          announce(t('No se encontraron destinos para esa búsqueda.'))
+          return
+        }
+        chooseDestination(mappedPlaces[0], true)
+        announce(t('Buscando ruta a {destination}.', { destination: mappedPlaces[0].name }))
+      }
+    } catch (error) {
+      setStatus(error.message || 'No se pudo conectar con el buscador de lugares.')
+      if (startNavigation && voiceEnabledRef.current) {
+        announce(t(error.message || 'No se pudo conectar con el buscador de lugares.'))
+      }
+    } finally {
+      setIsSearching(false)
+    }
+  }, [announce, chooseDestination, t])
+
+  const searchPlaces = (event) => {
+    event.preventDefault()
+    searchPlacesByQuery(query)
   }
+
+  useEffect(() => {
+    if (!voiceDestinationRequest || handledVoiceRequestRef.current === voiceDestinationRequest.id) return
+    handledVoiceRequestRef.current = voiceDestinationRequest.id
+    setQuery(voiceDestinationRequest.query)
+    searchPlacesByQuery(voiceDestinationRequest.query, true)
+  }, [searchPlacesByQuery, voiceDestinationRequest])
 
   const clearDestination = () => {
     routeRequestRef.current?.abort()
@@ -306,40 +395,14 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
   const remainingDistance = route ? Math.max(0, route.distance - progress) : 0
   const remainingDuration = route && route.distance > 0 ? route.duration * remainingDistance / route.distance : 0
 
-  const announce = useCallback((message, onFinished) => {
-    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
-      setStatus('Este navegador no permite indicaciones por voz.')
-      onFinished?.()
-      return
-    }
-
-    window.speechSynthesis.cancel()
-    onSpeechActivity(false)
-    const utterance = new SpeechSynthesisUtterance(message)
-    utterance.lang = locale
-    const finish = () => {
-      if (speechUtteranceRef.current !== utterance) return
-      speechUtteranceRef.current = null
-      onSpeechActivity(false)
-      onFinished?.()
-    }
-    utterance.onend = finish
-    utterance.onerror = finish
-    speechUtteranceRef.current = utterance
-    onSpeechActivity(true)
-    try {
-      window.speechSynthesis.speak(utterance)
-    } catch (error) {
-      finish()
-      setStatus(error.message || 'No se pudo reproducir la indicación de voz.')
-    }
-  }, [locale, onSpeechActivity])
-
   useEffect(() => {
     if (isNavigating && voiceEnabled) return
+    const finishCallback = speechFinishRef.current
+    speechFinishRef.current = null
     window.speechSynthesis?.cancel()
     speechUtteranceRef.current = null
     onSpeechActivity(false)
+    finishCallback?.()
   }, [isNavigating, onSpeechActivity, voiceEnabled])
 
   useEffect(() => {
@@ -402,6 +465,9 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
                 setProgress(getRoutePosition(location, route).progress)
                 spokenMilestonesRef.current.clear()
                 arrivalAnnouncedRef.current = false
+                if (voiceEnabled && (!nextStep || distanceToNextStep > 700)) {
+                  announce(t('Navegación iniciada. Sigue las indicaciones de la ruta.'))
+                }
               } else {
                 routeRequestRef.current?.abort()
                 isRecalculatingRef.current = false
@@ -413,10 +479,15 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
             <button
               type="button"
               className={`navigation-voice-toggle ${voiceEnabled ? 'is-enabled' : ''}`}
-              onClick={() => setVoiceEnabled((enabled) => !enabled)}
+              onClick={() => {
+                const enabled = !voiceEnabled
+                voiceEnabledRef.current = enabled
+                onVoiceEnabledChange(enabled)
+              }}
               disabled={!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined'}
               aria-pressed={voiceEnabled}
               title={!('speechSynthesis' in window) ? t('Este navegador no admite voz') : undefined}
+              aria-label={t(voiceEnabled ? 'Desactivar avisos por voz' : 'Activar avisos por voz')}
             >{t(voiceEnabled ? 'Voz activada' : 'Voz desactivada')}</button>
           </div>
         </>}

@@ -7,6 +7,8 @@ import StorageView from './StorageView.jsx'
 import SpotifyPlayer from './SpotifyPlayer.jsx'
 import YoutubePlayer from './YoutubePlayer.jsx'
 import { getChecklistAlerts, loadChecklistTasks, saveChecklistTasks, sendChecklistNotification } from './checklistService.js'
+import { getSpeedAlertTransition, SPEED_ALERT_THRESHOLD } from './speedAlerts.js'
+import { getVoiceDestination, getWakeWordCommand } from './voiceAssistant.js'
 
 const assistantName = 'JARVIS'
 let pendingInstallPrompt = null
@@ -183,12 +185,22 @@ function App() {
     const parameters = new URLSearchParams(window.location.search)
     return parameters.has('code') || parameters.has('error') ? 'multimedia' : 'dashboard'
   })
+  const [voiceDestinationRequest, setVoiceDestinationRequest] = useState(null)
   const [currentTime, setCurrentTime] = useState(() => new Date())
   const [isReading, setIsReading] = useState(false)
-  const [isListening, setIsListening] = useState(false)
+  const [voiceGuidanceEnabled, setVoiceGuidanceEnabled] = useState(() => localStorage.getItem('jarvis-voice-guidance-enabled') !== 'false')
+  const [isVoiceAssistantActive, setIsVoiceAssistantActive] = useState(false)
   const [voiceStatus, setVoiceStatus] = useState('')
   const voiceRecognitionRef = useRef(null)
+  const voiceCommandHandlerRef = useRef(null)
+  const voiceRecognitionStarterRef = useRef(null)
+  const speakWithReadingVoiceRef = useRef(null)
   const pendingVoiceReplyRef = useRef('')
+  const awaitingVoiceCommandRef = useRef(false)
+  const voiceAssistantActiveRef = useRef(false)
+  const voiceRestartTimerRef = useRef(null)
+  const voiceRestartDelayRef = useRef(500)
+  const voiceRequestSequenceRef = useRef(0)
   const [maintenanceTasks, setMaintenanceTasks] = useState(loadChecklistTasks)
   const checklistAlerts = getChecklistAlerts(maintenanceTasks)
   const [checklistNotificationSent, setChecklistNotificationSent] = useState(false)
@@ -198,6 +210,7 @@ function App() {
   const [localMediaError, setLocalMediaError] = useState('')
   const [isMediaPlaying, setIsMediaPlaying] = useState(false)
   const [isNavigationSpeaking, setIsNavigationSpeaking] = useState(false)
+  const isSpeechSpeakingRef = useRef(false)
   const [volume, setVolume] = useState(0.8)
   const audioRef = useRef(null)
   const trackUrlsRef = useRef([])
@@ -210,6 +223,7 @@ function App() {
     : navigator.geolocation ? 'Solicitando permiso de ubicación' : 'Este navegador no ofrece geolocalización')
   const [speed, setSpeed] = useState(null)
   const locationWatchId = useRef(null)
+  const speedAlertArmedRef = useRef(true)
   const gpsStateRef = useRef({ previousFix: null, filteredSpeed: 0, lastFixAt: 0, lastWeatherLocationAt: 0 })
   const [battery, setBattery] = useState(() => navigator.getBattery ? null : { unsupported: true })
   const [batteryHistory, setBatteryHistory] = useState(readBatteryHistory)
@@ -226,6 +240,10 @@ function App() {
     document.documentElement.dir = interfaceLanguage === 'ar' ? 'rtl' : 'ltr'
     document.title = t('JARVIS · Panel personal')
   }, [interfaceLanguage, t])
+
+  useEffect(() => {
+    localStorage.setItem('jarvis-voice-guidance-enabled', String(voiceGuidanceEnabled))
+  }, [voiceGuidanceEnabled])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -252,6 +270,8 @@ function App() {
   }, [checklistAlerts, checklistNotificationSent])
 
   useEffect(() => () => {
+    voiceAssistantActiveRef.current = false
+    window.clearTimeout(voiceRestartTimerRef.current)
     window.speechSynthesis?.cancel()
     voiceRecognitionRef.current?.stop()
   }, [])
@@ -484,7 +504,33 @@ function App() {
   const currentTrackUrl = currentTrack?.url
   const currentTrackArtist = currentTrack?.artist || 'Artista desconocido'
   const currentTrackDuration = currentTrack?.duration
-  const handleSpeechActivity = useCallback((speaking) => setIsNavigationSpeaking(speaking), [])
+  const handleSpeechActivity = useCallback((speaking) => {
+    isSpeechSpeakingRef.current = speaking
+    setIsNavigationSpeaking(speaking)
+    if (!voiceAssistantActiveRef.current) return
+    if (speaking) {
+      window.clearTimeout(voiceRestartTimerRef.current)
+      voiceRecognitionRef.current?.stop()
+    } else if (!voiceRecognitionRef.current) {
+      scheduleVoiceRecognitionRestart()
+    }
+  }, [])
+  const updateVoiceGuidance = useCallback((enabled) => {
+    setVoiceGuidanceEnabled(enabled)
+    if (!enabled) {
+      voiceAssistantActiveRef.current = false
+      pendingVoiceReplyRef.current = ''
+      awaitingVoiceCommandRef.current = false
+      window.clearTimeout(voiceRestartTimerRef.current)
+      voiceRecognitionRef.current?.stop()
+      voiceRecognitionRef.current = null
+      setIsVoiceAssistantActive(false)
+      window.speechSynthesis?.cancel()
+      setIsReading(false)
+      isSpeechSpeakingRef.current = false
+      setIsNavigationSpeaking(false)
+    }
+  }, [])
   const changeTrack = (offset, autoplay) => {
     if (!tracks.length) return
     const nextIndex = (activeTrackIndex + offset + tracks.length) % tracks.length
@@ -613,18 +659,58 @@ function App() {
     setActiveTab(tabId)
     playTabSound()
   }
-  const setReadingVoice = (utterance) => {
+  const setReadingVoice = useCallback((utterance) => {
     utterance.lang = locale
     const matchingVoice = window.speechSynthesis.getVoices().find((voice) => voice.lang.toLowerCase().startsWith(interfaceLanguage))
     if (matchingVoice) utterance.voice = matchingVoice
-  }
-  const speakWithReadingVoice = (text) => {
-    if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance === 'undefined') return
+  }, [interfaceLanguage, locale])
+  const speakWithReadingVoice = useCallback((text, onFinished) => {
+    if (!voiceGuidanceEnabled || !window.speechSynthesis || typeof window.SpeechSynthesisUtterance === 'undefined') {
+      onFinished?.()
+      return
+    }
     window.speechSynthesis.cancel()
     const utterance = new SpeechSynthesisUtterance(text)
     setReadingVoice(utterance)
-    window.speechSynthesis.speak(utterance)
-  }
+    let finished = false
+    const finish = () => {
+      if (finished) return
+      finished = true
+      isSpeechSpeakingRef.current = false
+      setIsNavigationSpeaking(false)
+      if (onFinished) onFinished()
+      else if (voiceAssistantActiveRef.current && !voiceRecognitionRef.current) scheduleVoiceRecognitionRestart()
+    }
+    utterance.onend = finish
+    utterance.onerror = finish
+    if (voiceAssistantActiveRef.current) {
+      window.clearTimeout(voiceRestartTimerRef.current)
+      voiceRecognitionRef.current?.stop()
+    }
+    isSpeechSpeakingRef.current = true
+    setIsNavigationSpeaking(true)
+    try {
+      window.speechSynthesis.speak(utterance)
+    } catch (error) {
+      finish()
+      setVoiceStatus(error.message || 'No se pudo reproducir la indicación de voz.')
+    }
+  }, [setReadingVoice, voiceGuidanceEnabled])
+  useEffect(() => {
+    const transition = getSpeedAlertTransition({
+      speed,
+      gpsActive,
+      voiceEnabled: voiceGuidanceEnabled,
+      isSpeaking: isNavigationSpeaking || isReading,
+      armed: speedAlertArmedRef.current,
+    })
+    speedAlertArmedRef.current = transition.armed
+    if (transition.shouldAnnounce) {
+      speakWithReadingVoice(t('Atención: has superado {speed} kilómetros por hora. Reduce la velocidad.', {
+        speed: Math.round(speed),
+      }))
+    }
+  }, [gpsActive, isNavigationSpeaking, isReading, speakWithReadingVoice, speed, t, voiceGuidanceEnabled])
   const getActiveScreenSummary = () => {
     if (activeTab === 'dashboard') {
       const vehicleStatus = gpsActive
@@ -668,6 +754,25 @@ function App() {
     return isMediaPlaying ? `Reproduciendo ${currentTrack.name}.` : `${currentTrack.name} está pausado.`
   }
   const answerVoiceQuestion = (question) => {
+    if (['hola', 'buenos dias', 'buenas tardes', 'buenas noches', 'hello', 'hi'].some((greeting) => question === greeting)) {
+      return t('Hola, soy JARVIS. Di mi nombre antes de tu pregunta.')
+    }
+
+    if (['quien eres', 'como te llamas', 'tu nombre', 'who are you', 'your name'].some((phrase) => question.includes(phrase))) {
+      return t('Soy JARVIS, tu asistente para consultar el panel, el clima, el GPS, la batería, el mantenimiento y las rutas.')
+    }
+
+    if (['que puedes hacer', 'ayuda', 'help', 'what can you do'].some((phrase) => question.includes(phrase))) {
+      return t('Puedo consultar el clima, la fecha, la velocidad GPS, la batería, el mantenimiento, leer esta pantalla y buscar rutas. Para hablarme, di Jarvis y luego tu pregunta.')
+    }
+
+    if (['que hora es', 'hora actual', 'what time is it', 'current time'].some((phrase) => question.includes(phrase))) {
+      const currentTimeText = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' })
+        .format(new Date())
+        .replace(/\.$/, '')
+      return t('Son las {time}.', { time: currentTimeText })
+    }
+
     const asksForDate = /(^|\s)(que dia|que fecha|fecha de hoy|what day|what date|today is|weekday)(\s|$)/.test(question)
     if (asksForDate) {
       const today = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())
@@ -702,6 +807,15 @@ function App() {
         : `La batería está al ${batteryPercent} por ciento${battery.charging ? ' y está cargando' : ''}.`
     }
 
+    if (['tareas', 'mantenimiento', 'pendientes', 'maintenance', 'tasks'].some((term) => question.includes(term))) {
+      const pendingTasks = maintenanceTasks.filter((task) => !task.isArchived && !task.isCompleted)
+      const completedTasks = maintenanceTasks.filter((task) => !task.isArchived && task.isCompleted)
+      return t('Hay {pending} tareas pendientes y {completed} completadas.', {
+        pending: pendingTasks.length,
+        completed: completedTasks.length,
+      })
+    }
+
     if (asksForForecast) {
       if (!weather?.days?.length) return 'No hay pronóstico disponible ahora mismo.'
       const nextDay = weather.days[0]
@@ -712,6 +826,10 @@ function App() {
     return null
   }
   const togglePageReading = () => {
+    if (!voiceGuidanceEnabled) {
+      setVoiceStatus('Voz desactivada')
+      return
+    }
     if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance === 'undefined') {
       setVoiceStatus('La lectura en voz alta no está disponible en este navegador.')
       return
@@ -719,6 +837,7 @@ function App() {
     if (isReading) {
       window.speechSynthesis.cancel()
       setIsReading(false)
+      setIsNavigationSpeaking(false)
       setVoiceStatus('Lectura detenida.')
       return
     }
@@ -734,102 +853,241 @@ function App() {
     setVoiceStatus('Leyendo la página.')
     window.speechSynthesis.speak(utterance)
   }
-  const toggleVoiceHelp = () => {
-    if (isListening) {
-      voiceRecognitionRef.current?.stop()
-      setIsListening(false)
-      setVoiceStatus('Asistencia de voz detenida.')
-      return
-    }
-
-    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
-    if (!Recognition) {
-      setVoiceStatus('El reconocimiento de voz no está disponible en este navegador.')
-      return
-    }
-
-    window.speechSynthesis?.cancel()
-    setIsReading(false)
-    pendingVoiceReplyRef.current = ''
-    const recognition = new Recognition()
-    recognition.lang = locale
-    recognition.interimResults = false
-    recognition.maxAlternatives = 1
-    recognition.onstart = () => {
-      setIsListening(true)
-      setVoiceStatus(t('Escuchando comandos en {language}.', { language: recognition.lang }))
-    }
+  const processVoiceTranscript = (transcript, recognition) => {
+    const wakeCommand = getWakeWordCommand(transcript, awaitingVoiceCommandRef.current)
+    if (!wakeCommand) return false
+    const { command } = wakeCommand
     const finishWithReply = (reply) => {
       setVoiceStatus(reply)
       pendingVoiceReplyRef.current = reply
       recognition.stop()
     }
+
+    if (!command) {
+      awaitingVoiceCommandRef.current = true
+      finishWithReply(t('Sí, te escucho. ¿Qué necesitas?'))
+      return true
+    }
+    awaitingVoiceCommandRef.current = false
+
+    const requestedDestination = getVoiceDestination(command)
+    if (requestedDestination) {
+      if (!navigationLocation) {
+        finishWithReply(t('Necesito una ubicación GPS activa para calcular esa ruta.'))
+        return true
+      }
+      const requestId = ++voiceRequestSequenceRef.current
+      setVoiceDestinationRequest({ id: requestId, query: requestedDestination })
+      selectTab('navigation')
+      finishWithReply(t('Entendido.'))
+      return true
+    }
+
+    const readScreenPhrases = [
+      'que pone', 'que dice', 'leer', 'lee', 'pantalla', 'resumeme', 'resumen', 'notificacion', 'mensaje',
+      'what is on', 'whats on', 'what does', 'read', 'screen', 'summarize', 'notification', 'message',
+      'qu affiche', 'lis', 'ecran', 'bildschirm', 'lies', 'was steht', 'vorlesen',
+      'leggi', 'schermo', 'cosa dice', 'leia', 'tela', 'o que diz', '画面', '读一下', '読み上げ',
+      '화면', '읽어', 'स्क्रीन', 'पढ़कर', 'экран', 'прочитай', 'الشاشة', 'اقرأ',
+    ]
+    if (readScreenPhrases.some((phrase) => command.includes(phrase))) {
+      const notificationPhrases = ['notificacion', 'mensaje', 'notification', 'message', 'nachricht', 'messaggio', 'mensagem', '通知', 'メッセージ', '알림', 'संदेश', 'уведомление', 'رسالة']
+      finishWithReply(notificationPhrases.some((phrase) => command.includes(phrase))
+        ? t('No hay mensajes ni notificaciones disponibles en esta pantalla.')
+        : getActiveScreenSummary())
+      return true
+    }
+
+    const answer = answerVoiceQuestion(command)
+    if (answer) {
+      finishWithReply(answer)
+      return true
+    }
+
+    const commandAliases = {
+      dashboard: ['dashboard', 'home', 'inicio', 'principal', 'accueil', 'startseite', 'inizio', 'painel', '主页', 'ホーム', 'главная', 'لوحة التحكم', '대시보드', 'डैशबोर्ड'],
+      navigation: ['navigation', 'navegacion', 'navegar', 'navegacao', 'navigazione', 'navigieren', 'naviguer', '导航', 'ナビ', 'навигация', 'الملاحة', '내비게이션', 'नेविगेशन'],
+      maintenance: ['maintenance', 'mantenimiento', 'entretien', 'wartung', 'manutenzione', 'manutencao', '保养', 'メンテナンス', 'обслуживание', 'الصيانة', '정비', 'रखरखाव'],
+      storage: ['storage', 'almacenamiento', 'fichiers', 'dateien', 'archivos', '文件', '파일', 'файлы'],
+      multimedia: ['multimedia', 'media', 'music', 'musica', 'musique', 'musik', 'multimidia', 'medien', '音乐', '音楽', 'медиа', 'الوسائط', '음악', 'संगीत'],
+      youtube: ['youtube', 'video', 'videos'],
+    }
+    const destinationTab = Object.entries(commandAliases).find(([, aliases]) => aliases.some((alias) => command.includes(alias)))?.[0]
+    if (destinationTab) {
+      selectTab(destinationTab)
+      const section = tabs.find((tab) => tab.id === destinationTab)?.label
+      finishWithReply(t('Abriendo {section}.', { section }))
+      return true
+    }
+
+    const asksForDirections = ['ruta', 'direcciones', 'navegar', 'navigate', 'directions'].some((term) => command.includes(term))
+    finishWithReply(asksForDirections
+      ? t('¿A qué lugar quieres ir? Di, por ejemplo, “Jarvis, llévame a Culiacán”.')
+      : t('No tengo acceso a información general. Puedo consultar el clima, fecha, velocidad GPS, batería, mantenimiento y rutas.'))
+    return true
+  }
+
+  function scheduleVoiceRecognitionRestart(delay = voiceRestartDelayRef.current) {
+    if (!voiceAssistantActiveRef.current) return
+    window.clearTimeout(voiceRestartTimerRef.current)
+    voiceRestartTimerRef.current = window.setTimeout(() => {
+      voiceRestartTimerRef.current = null
+      if (!voiceAssistantActiveRef.current || voiceRecognitionRef.current || isSpeechSpeakingRef.current) return
+      voiceRecognitionStarterRef.current?.()
+    }, delay)
+  }
+
+  function startVoiceRecognition() {
+    if (!voiceAssistantActiveRef.current || voiceRecognitionRef.current || isSpeechSpeakingRef.current) return
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!Recognition) {
+      voiceAssistantActiveRef.current = false
+      setIsVoiceAssistantActive(false)
+      setVoiceStatus(t('El reconocimiento de voz no está disponible en este navegador.'))
+      return
+    }
+
+    const recognition = new Recognition()
+    recognition.lang = locale
+    recognition.continuous = true
+    recognition.interimResults = false
+    recognition.maxAlternatives = 1
+    recognition.onstart = () => {
+      voiceRestartDelayRef.current = 500
+      setVoiceStatus(t('Escuchando. Di Jarvis para pedir algo.'))
+    }
     recognition.onresult = (event) => {
-      const command = event.results[0][0].transcript.toLowerCase()
-      const normalizedCommand = command.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      if (normalizedCommand.includes(assistantName.toLowerCase())) {
-        finishWithReply('si?, que necesitas?')
-        return
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const result = event.results[index]
+        if (result.isFinal && voiceCommandHandlerRef.current?.(result[0].transcript, recognition)) return
       }
-      const readScreenPhrases = [
-        'que pone', 'que dice', 'leer', 'lee', 'pantalla', 'resumeme', 'resumen', 'notificacion', 'mensaje',
-        'what is on', 'whats on', 'what does', 'read', 'screen', 'summarize', 'notification', 'message',
-        'qu affiche', 'lis', 'ecran', 'message', 'bildschirm', 'lies', 'was steht', 'vorlesen',
-        'leggi', 'schermo', 'cosa dice', 'leia', 'tela', 'o que diz', '画面', '读一下', '読み上げ',
-        '화면', '읽어', 'स्क्रीन', 'पढ़कर', 'экран', 'прочитай', 'الشاشة', 'اقرأ',
-      ]
-      if (readScreenPhrases.some((phrase) => normalizedCommand.includes(phrase))) {
-        const isNotificationRequest = ['notificacion', 'mensaje', 'notification', 'message', 'nachricht', 'message', 'messaggio', 'mensagem', '通知', 'メッセージ', '알림', 'संदेश', 'уведомление', 'رسالة'].some((phrase) => normalizedCommand.includes(phrase))
-        const summary = isNotificationRequest
-          ? 'No hay mensajes ni notificaciones disponibles en esta pantalla.'
-          : getActiveScreenSummary()
-        finishWithReply(summary)
-        return
-      }
-      const answer = answerVoiceQuestion(normalizedCommand)
-      if (answer) {
-        finishWithReply(answer)
-        return
-      }
-      const commandAliases = {
-        dashboard: ['dashboard', 'home', 'inicio', 'principal', 'accueil', 'startseite', 'inizio', 'painel', '主页', 'ホーム', 'главная', 'لوحة التحكم', '대시보드', 'डैशबोर्ड'],
-        navigation: ['navigation', 'navigate', 'navegacion', 'navegar', 'navegacao', 'navigazione', 'navigieren', 'naviguer', '导航', 'ナビ', 'навигация', 'الملاحة', '내비게이션', 'नेविगेशन'],
-        maintenance: ['maintenance', 'mantenimiento', 'entretien', 'wartung', 'manutenzione', 'manutencao', '保养', 'メンテナンス', 'обслуживание', 'الصيانة', '정비', 'रखरखाव'],
-        multimedia: ['multimedia', 'media', 'music', 'musica', 'musique', 'musik', 'multimidia', 'medien', '音乐', '音楽', 'медиа', 'الوسائط', '음악', 'संगीत'],
-      }
-      const destination = Object.entries(commandAliases).find(([, aliases]) => aliases.some((alias) => normalizedCommand.includes(alias)))?.[0]
-      if (!destination) {
-        finishWithReply('No tengo datos suficientes para responder eso. Puedo informar la fecha, el clima, la humedad, el GPS, la batería o las tareas.')
-        return
-      }
-      selectTab(destination)
-      const destinationLabel = tabs.find((tab) => tab.id === destination)?.label
-      finishWithReply(`Abriendo ${destinationLabel}.`)
     }
     recognition.onerror = (event) => {
+      if (event.error === 'network') {
+        voiceRestartDelayRef.current = 3000
+        setVoiceStatus(t('El servicio de reconocimiento de voz no responde. Reintentando…'))
+        return
+      }
+      if (event.error === 'no-speech') return
+
+      if (['not-allowed', 'service-not-allowed', 'audio-capture', 'language-not-supported'].includes(event.error)) {
+        voiceAssistantActiveRef.current = false
+        setIsVoiceAssistantActive(false)
+      }
       setVoiceStatus(event.error === 'not-allowed' || event.error === 'service-not-allowed'
-        ? 'El micrófono está bloqueado. Activa su permiso en la configuración del sitio y vuelve a intentarlo.'
-        : event.error === 'network'
-          ? 'El servicio de reconocimiento de voz no responde. Comprueba tu conexión a Internet e inténtalo de nuevo.'
-        : event.error === 'language-not-supported'
-          ? `Este navegador no admite el idioma ${recognition.lang}.`
-          : 'No se pudo completar el reconocimiento de voz.')
-      setIsListening(false)
+        ? t('El micrófono está bloqueado. Activa su permiso en la configuración del sitio y vuelve a intentarlo.')
+        : event.error === 'audio-capture'
+          ? t('No se encontró un micrófono disponible.')
+          : event.error === 'language-not-supported'
+            ? t('Este navegador no admite el idioma {language}.', { language: locale })
+            : t('No se pudo completar el reconocimiento de voz.'))
     }
     recognition.onend = () => {
-      setIsListening(false)
+      if (voiceRecognitionRef.current !== recognition) return
+      voiceRecognitionRef.current = null
+      if (!voiceAssistantActiveRef.current) {
+        setIsVoiceAssistantActive(false)
+        return
+      }
+
       const reply = pendingVoiceReplyRef.current
       pendingVoiceReplyRef.current = ''
-      if (reply) speakWithReadingVoice(reply)
+      if (reply) {
+        const speak = speakWithReadingVoiceRef.current
+        if (speak) speak(reply, () => scheduleVoiceRecognitionRestart())
+        else scheduleVoiceRecognitionRestart()
+      } else if (!isSpeechSpeakingRef.current) {
+        scheduleVoiceRecognitionRestart()
+      }
     }
+
     voiceRecognitionRef.current = recognition
     try {
       recognition.start()
     } catch (error) {
-      setVoiceStatus(error.name === 'NotAllowedError'
-        ? 'El micrófono está bloqueado. Activa su permiso en la configuración del sitio y vuelve a intentarlo.'
-        : 'No se pudo iniciar el reconocimiento de voz.')
+      voiceRecognitionRef.current = null
+      if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
+        voiceAssistantActiveRef.current = false
+        setIsVoiceAssistantActive(false)
+        setVoiceStatus(t('El micrófono está bloqueado. Activa su permiso en la configuración del sitio y vuelve a intentarlo.'))
+      } else {
+        setVoiceStatus(t('No se pudo iniciar el reconocimiento de voz. Reintentando…'))
+        scheduleVoiceRecognitionRestart(1000)
+      }
     }
+  }
+
+  useEffect(() => {
+    voiceCommandHandlerRef.current = processVoiceTranscript
+    voiceRecognitionStarterRef.current = startVoiceRecognition
+    speakWithReadingVoiceRef.current = speakWithReadingVoice
+  })
+
+  useEffect(() => () => {
+    voiceAssistantActiveRef.current = false
+    window.clearTimeout(voiceRestartTimerRef.current)
+    voiceRecognitionRef.current?.stop()
+    voiceRecognitionRef.current = null
+    window.speechSynthesis?.cancel()
+  }, [])
+
+  useEffect(() => {
+    if (voiceAssistantActiveRef.current) voiceRecognitionRef.current?.stop()
+  }, [locale])
+
+  const startVoiceAssistant = async () => {
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!Recognition) {
+      setVoiceStatus(t('El reconocimiento de voz no está disponible en este navegador.'))
+      return
+    }
+
+    voiceAssistantActiveRef.current = true
+    awaitingVoiceCommandRef.current = false
+    pendingVoiceReplyRef.current = ''
+    setIsVoiceAssistantActive(true)
+    setVoiceGuidanceEnabled(true)
+    setVoiceStatus(t('Solicitando acceso al micrófono…'))
+    window.speechSynthesis?.cancel()
+    isSpeechSpeakingRef.current = false
+    setIsNavigationSpeaking(false)
+    setIsReading(false)
+
+    try {
+      const getUserMedia = navigator.mediaDevices?.getUserMedia
+      if (getUserMedia) {
+        const stream = await getUserMedia.call(navigator.mediaDevices, { audio: true })
+        stream.getTracks().forEach((track) => track.stop())
+      }
+      if (voiceAssistantActiveRef.current) startVoiceRecognition()
+    } catch (error) {
+      if (!voiceAssistantActiveRef.current) return
+      voiceAssistantActiveRef.current = false
+      setIsVoiceAssistantActive(false)
+      setVoiceStatus(error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError'
+        ? t('El micrófono está bloqueado. Activa su permiso en la configuración del sitio y vuelve a intentarlo.')
+        : t('No se pudo acceder al micrófono. Comprueba los permisos del sitio y vuelve a intentarlo.'))
+    }
+  }
+
+  const stopVoiceAssistant = () => {
+    voiceAssistantActiveRef.current = false
+    awaitingVoiceCommandRef.current = false
+    pendingVoiceReplyRef.current = ''
+    window.clearTimeout(voiceRestartTimerRef.current)
+    voiceRecognitionRef.current?.stop()
+    voiceRecognitionRef.current = null
+    window.speechSynthesis?.cancel()
+    isSpeechSpeakingRef.current = false
+    setIsVoiceAssistantActive(false)
+    setIsReading(false)
+    setIsNavigationSpeaking(false)
+    setVoiceStatus(t('Asistencia de voz detenida.'))
+  }
+
+  const toggleVoiceHelp = () => {
+    if (voiceAssistantActiveRef.current) stopVoiceAssistant()
+    else startVoiceAssistant()
   }
   const weatherMessage = !weatherLocation
     ? 'Activa el GPS y permite la ubicación para cargar el pronóstico.'
@@ -846,11 +1104,11 @@ function App() {
         <div className="topbar-actions">
           <span className="updated-label">{t('PANEL PERSONAL')}</span>
           <span className="sr-only" aria-live="polite" aria-atomic="true">{t(voiceStatus)}</span>
-          <button className={`icon-button voice-button ${isReading ? 'is-active' : ''}`} type="button" onClick={togglePageReading} aria-label={t(isReading ? 'Detener lectura de la página' : 'Leer la página en voz alta')} aria-pressed={isReading} title={t(isReading ? 'Detener lectura' : 'Leer página en voz alta')}>
+          <button className={`icon-button voice-button ${isReading ? 'is-active' : ''}`} type="button" onClick={togglePageReading} disabled={!voiceGuidanceEnabled} aria-label={t(isReading ? 'Detener lectura de la página' : 'Leer la página en voz alta')} aria-pressed={isReading} title={t(isReading ? 'Detener lectura' : voiceGuidanceEnabled ? 'Leer página en voz alta' : 'Activa los avisos por voz para leer la página')}>
             <span aria-hidden="true">{isReading ? '■' : '◖))'}</span>
           </button>
-          <button className={`icon-button voice-button ${isListening ? 'is-active' : ''}`} type="button" onClick={toggleVoiceHelp} aria-label={t(isListening ? 'Detener comandos de voz' : 'Iniciar comandos de voz')} aria-pressed={isListening} title={t('Comandos de voz en el idioma seleccionado')}>
-            <span aria-hidden="true">{isListening ? '■' : '🎙'}</span>
+          <button className={`icon-button voice-button ${isVoiceAssistantActive ? 'is-active' : ''}`} type="button" onClick={toggleVoiceHelp} aria-label={t(isVoiceAssistantActive ? 'Detener comandos de voz' : 'Iniciar comandos de voz')} aria-pressed={isVoiceAssistantActive} title={t(isVoiceAssistantActive ? 'Escucha continua. Di Jarvis para hablar.' : 'Activa el micrófono para hablar con Jarvis.')}>
+            <span aria-hidden="true">{isVoiceAssistantActive ? '■' : '🎙'}</span>
           </button>
           <label className="sr-only" htmlFor="interface-language">{t('Idioma de la interfaz')}</label>
           <select
@@ -978,6 +1236,17 @@ function App() {
             </svg>
             <div className="speed-readout"><strong>{speedValue}</strong><span>km/h</span></div>
           </div>
+          <div className="speed-voice-controls">
+            <button
+              className={`speed-voice-toggle ${voiceGuidanceEnabled ? 'is-enabled' : ''}`}
+              type="button"
+              onClick={() => updateVoiceGuidance(!voiceGuidanceEnabled)}
+              disabled={!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined'}
+              aria-pressed={voiceGuidanceEnabled}
+              aria-label={t(voiceGuidanceEnabled ? 'Desactivar avisos por voz' : 'Activar avisos por voz')}
+            >{t(voiceGuidanceEnabled ? 'Voz activada' : 'Voz desactivada')}</button>
+            <span>{t('Aviso de velocidad a {speed} km/h', { speed: SPEED_ALERT_THRESHOLD })}</span>
+          </div>
           <div className="gps-data">
             <div className="gps-status"><span className={`status-dot ${gpsActive ? 'active' : ''}`} />{t(locationStatus)}</div>
             {!gpsActive && <div className="gps-permission-help">
@@ -1043,7 +1312,7 @@ function App() {
       </div>
 
       <footer className="dashboard-footer"><span><span className="footer-mark" />{assistantName.toUpperCase()} · {t('DATOS PARA TU DÍA')}</span><span>{t('Clima de Open-Meteo')} <span className="footer-separator">/</span> {t('GPS del dispositivo')}</span>      </footer>
-      </> : activeTab === 'navigation' ? <NavigationView location={navigationLocation} speed={speed} locationStatus={locationStatus} requestLocation={requestLocation} onSpeechActivity={handleSpeechActivity} t={t} locale={locale} /> : activeTab === 'maintenance' ? <ChecklistView tasks={maintenanceTasks} setTasks={setMaintenanceTasks} t={t} locale={locale} /> : activeTab === 'storage' ? <StorageView t={t} locale={locale} /> : activeTab === 'youtube' ? <YoutubePlayer vehicleState={{ speedKmh: speed ?? 0, isMoving: (speed ?? 0) > 5, parkBrakeEngaged: true }} hidden={false} t={t} /> : <section className="feature-view multimedia-view" aria-labelledby="multimedia-heading">
+      </> : activeTab === 'navigation' ? <NavigationView location={navigationLocation} speed={speed} locationStatus={locationStatus} requestLocation={requestLocation} onSpeechActivity={handleSpeechActivity} voiceEnabled={voiceGuidanceEnabled} onVoiceEnabledChange={updateVoiceGuidance} voiceDestinationRequest={voiceDestinationRequest} t={t} locale={locale} /> : activeTab === 'maintenance' ? <ChecklistView tasks={maintenanceTasks} setTasks={setMaintenanceTasks} t={t} locale={locale} /> : activeTab === 'storage' ? <StorageView t={t} locale={locale} /> : activeTab === 'youtube' ? <YoutubePlayer vehicleState={{ speedKmh: speed ?? 0, isMoving: (speed ?? 0) > 5, parkBrakeEngaged: true }} hidden={false} t={t} /> : <section className="feature-view multimedia-view" aria-labelledby="multimedia-heading">
         <div className="feature-heading"><div><p className="eyebrow">{t('A BORDO')}</p><h1 id="multimedia-heading">{t('Multimedia')}</h1></div></div>
         <div className="media-source-tabs" role="tablist" aria-label={t('Fuente de música')}>
           <button id="local-audio-tab" type="button" role="tab" aria-selected={mediaSource === 'local'} aria-controls="local-audio-panel" onClick={() => setMediaSource('local')}>{t('Archivos locales')}</button>

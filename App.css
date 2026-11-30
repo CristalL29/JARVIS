@@ -852,7 +852,7 @@ body::before {
 .navigation-map { position: relative; isolation: isolate; }
 .leaflet-navigation-map { width: 100%; height: 100%; z-index: 0; }
 .navigation-map-controls { position: absolute; z-index: 500; top: 12px; right: 12px; display: flex; flex-direction: column; gap: 8px; }
-.navigation-map-controls button { min-height: 42px; padding: 0 12px; color: var(--heading); background: var(--panel); border: 1px solid var(--line); box-shadow: 0 2px 8px var(--shadow); }
+.navigation-map-controls button { min-height: 48px; padding: 0 12px; color: var(--heading); background: var(--panel); border: 1px solid var(--line); box-shadow: 0 2px 8px var(--shadow); }
 .navigation-map-controls button.is-selected { color: var(--button-text); background: var(--accent); border-color: var(--accent); }
 .navigation-map-controls button:disabled { opacity: .6; cursor: not-allowed; }
 .navigation-map-overlay { position: absolute; z-index: 500; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; background: color-mix(in srgb, var(--panel) 87%, transparent); text-align: center; }
@@ -866,13 +866,18 @@ body::before {
 .navigation-gps-status { display: flex; align-items: center; gap: 8px; margin-top: auto; line-height: 1.4; }
 .navigation-speed { color: var(--muted); font-size: 11px; }
 .navigation-speed strong { color: var(--heading); font-size: 20px; }
+.speed-voice-controls { display: grid; gap: 7px; margin: 4px 0 15px; }
+.speed-voice-controls > span { color: var(--muted); font-size: 11px; text-align: center; }
+.speed-voice-toggle { width: 100%; min-height: 48px; color: var(--heading); background: var(--soft); border: 1px solid var(--line); border-radius: 9px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.speed-voice-toggle.is-enabled { color: var(--accent); }
+.speed-voice-toggle:disabled { opacity: .55; cursor: not-allowed; }
 .navigation-guidance-controls { display: grid; gap: 8px; }
-.navigation-guidance-controls button { min-height: 43px; padding: 0 12px; border: 1px solid var(--line); border-radius: 5px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.navigation-guidance-controls button { min-height: 48px; padding: 0 12px; border: 1px solid var(--line); border-radius: 5px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
 .navigation-guidance-controls .navigation-start { color: var(--button-text); background: var(--accent); border-color: var(--accent); }
 .navigation-guidance-controls .navigation-voice-toggle { color: var(--heading); background: var(--soft); }
 .navigation-guidance-controls .navigation-voice-toggle.is-enabled { color: var(--accent); }
 .navigation-guidance-controls button:disabled { opacity: .55; cursor: not-allowed; }
-.navigation-cancel { min-height: 43px; color: #b6493d; background: transparent; border: 1px solid var(--line); border-radius: 5px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.navigation-cancel { min-height: 48px; color: #b6493d; background: transparent; border: 1px solid var(--line); border-radius: 5px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
 .navigation-cancel:hover { background: var(--soft); }
 .navigation-marker { background: transparent; border: 0; }
 .navigation-marker span { position: absolute; inset: 4px; display: block; border: 2px solid white; border-radius: 50%; box-shadow: 0 1px 6px rgba(0,0,0,.45); }
