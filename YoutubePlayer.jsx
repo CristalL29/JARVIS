@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { buildYouTubeEmbedUrl, canPlayYouTube, searchYoutubeVideos } from './youtubeService.js'
 
 const STORAGE_KEY = 'jarvis-youtube-account'
 
-function YoutubePlayer({ vehicleState = {}, hidden }) {
+function YoutubePlayer({ vehicleState = {}, hidden, t }) {
   const [account, setAccount] = useState(() => {
     try {
       const raw = sessionStorage.getItem(STORAGE_KEY)
@@ -12,7 +12,7 @@ function YoutubePlayer({ vehicleState = {}, hidden }) {
       return null
     }
   })
-  const [query, setQuery] = useState('documentales de coches')
+  const [query, setQuery] = useState(() => t('documentales de coches'))
   const [results, setResults] = useState([])
   const [selectedVideo, setSelectedVideo] = useState(null)
   const [isLoading, setIsLoading] = useState(false)
@@ -40,12 +40,6 @@ function YoutubePlayer({ vehicleState = {}, hidden }) {
     }
   }, [isPlaybackAllowed, selectedVideo])
 
-  useEffect(() => {
-    if (!hidden && !results.length) {
-      handleSearch({ preventDefault: () => {}, queryOverride: 'carros y entretenimiento' })
-    }
-  }, [hidden])
-
   const handleLogin = () => {
     setIsAuthenticating(true)
     setError('')
@@ -66,11 +60,11 @@ function YoutubePlayer({ vehicleState = {}, hidden }) {
     setAccount(null)
     setSelectedVideo(null)
     setResults([])
-    setQuery('documentales de coches')
+    setQuery(t('documentales de coches'))
     setError('')
   }
 
-  async function handleSearch(event) {
+  const handleSearch = useCallback(async (event) => {
     const nextQuery = event?.queryOverride || query
     if (!account) {
       setError('Inicia sesión para buscar y reproducir contenido personalizado de YouTube.')
@@ -97,13 +91,19 @@ function YoutubePlayer({ vehicleState = {}, hidden }) {
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [account, query, selectedVideo])
+
+  useEffect(() => {
+    if (!hidden && !results.length) {
+      handleSearch({ preventDefault: () => {}, queryOverride: t('carros y entretenimiento') })
+    }
+  }, [handleSearch, hidden, results.length, t])
 
   return (
     <div className={`youtube-shell ${hidden ? 'is-hidden' : 'is-visible'}`}>
       <div className="youtube-topbar">
         <div>
-          <p className="eyebrow">ENTRETENIMIENTO SEGURo</p>
+          <p className="eyebrow">{t('ENTRETENIMIENTO SEGURO')}</p>
           <h3>YouTube</h3>
         </div>
         <div className="youtube-auth-actions">
@@ -111,11 +111,11 @@ function YoutubePlayer({ vehicleState = {}, hidden }) {
             <>
               <img className="youtube-user-avatar" src={account.picture} alt={account.name} />
               <span className="youtube-user-name">{account.name}</span>
-              <button type="button" className="youtube-logout-button" onClick={handleLogout}>Cerrar sesión</button>
+              <button type="button" className="youtube-logout-button" onClick={handleLogout}>{t('Cerrar sesión')}</button>
             </>
           ) : (
             <button type="button" className="youtube-login-button" onClick={handleLogin} disabled={isAuthenticating}>
-              {isAuthenticating ? 'Conectando…' : 'Iniciar sesión'}
+              {isAuthenticating ? t('Conectando…') : t('Iniciar sesión')}
             </button>
           )}
         </div>
@@ -125,10 +125,10 @@ function YoutubePlayer({ vehicleState = {}, hidden }) {
         <div className="youtube-login-panel">
           <div className="youtube-login-icon" aria-hidden="true">▶</div>
           <div>
-            <h4>Inicia sesión para disfrutar de contenido personalizado</h4>
-            <p>Tu historial, recomendaciones y suscripciones se gestionan con tu cuenta de YouTube.</p>
+            <h4>{t('Inicia sesión para disfrutar de contenido personalizado')}</h4>
+            <p>{t('Tu historial, recomendaciones y suscripciones se gestionan con tu cuenta de YouTube.')}</p>
           </div>
-          <button type="button" className="youtube-login-button" onClick={handleLogin}>Entrar con YouTube</button>
+          <button type="button" className="youtube-login-button" onClick={handleLogin}>{t('Entrar con YouTube')}</button>
         </div>
       ) : (
         <>
@@ -137,20 +137,20 @@ function YoutubePlayer({ vehicleState = {}, hidden }) {
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Busca videos, música o documentales"
-              aria-label="Buscar contenido en YouTube"
+              placeholder={t('Busca videos, música o documentales')}
+              aria-label={t('Buscar contenido en YouTube')}
             />
-            <button type="submit" disabled={isLoading}>{isLoading ? 'Buscando…' : 'Buscar'}</button>
+            <button type="submit" disabled={isLoading}>{isLoading ? t('Buscando…') : t('Buscar')}</button>
           </form>
 
           <div className="youtube-security-alert">
             <span className={`vehicle-state-dot ${isPlaybackAllowed ? 'is-safe' : 'is-blocked'}`} aria-hidden="true" />
             {isPlaybackAllowed
-              ? 'El vehículo está detenido. Puedes reproducir contenido de video.'
-              : 'El vehículo está en movimiento. La reproducción de video está bloqueada por seguridad.'}
+              ? t('El vehículo está detenido. Puedes reproducir contenido de video.')
+              : t('El vehículo está en movimiento. La reproducción de video está bloqueada por seguridad.')}
           </div>
 
-          {error && <div className="youtube-error" role="alert">{error}</div>}
+          {error && <div className="youtube-error" role="alert">{t(error)}</div>}
 
           {selectedVideo ? (
             <div className={`youtube-player-layout ${isPlaybackAllowed ? 'is-unlocked' : 'is-locked'}`}>
@@ -168,8 +168,8 @@ function YoutubePlayer({ vehicleState = {}, hidden }) {
                   {!isPlaybackAllowed && (
                     <div className="youtube-drive-lock" aria-live="polite">
                       <div className="youtube-lock-icon">⛔</div>
-                      <strong>Modo conducción activo</strong>
-                      <span>La reproducción se bloquea por seguridad mientras el coche está en movimiento.</span>
+                      <strong>{t('Modo conducción activo')}</strong>
+                      <span>{t('La reproducción se bloquea por seguridad mientras el coche está en movimiento.')}</span>
                     </div>
                   )}
                 </div>
@@ -179,7 +179,7 @@ function YoutubePlayer({ vehicleState = {}, hidden }) {
                 </div>
               </div>
 
-              <aside className="youtube-recommendations" aria-label="Videos recomendados">
+              <aside className="youtube-recommendations" aria-label={t('Videos recomendados')}>
                 {results.map((video) => (
                   <button
                     key={video.id}
@@ -197,7 +197,7 @@ function YoutubePlayer({ vehicleState = {}, hidden }) {
               </aside>
             </div>
           ) : (
-            <div className="youtube-empty-state">No hay resultados todavía. Busca un video para empezar.</div>
+            <div className="youtube-empty-state">{t('No hay resultados todavía. Busca un video para empezar.')}</div>
           )}
         </>
       )}

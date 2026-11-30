@@ -23,8 +23,10 @@ const maneuverDirections = {
   'sharp right': 'cerrada a la derecha', uturn: 'en U',
 }
 
-function formatDistance(meters) {
-  return meters >= 1000 ? `${(meters / 1000).toFixed(1)} km` : `${Math.round(meters)} m`
+function formatDistance(meters, locale) {
+  const value = meters >= 1000 ? meters / 1000 : meters
+  const unit = meters >= 1000 ? 'kilometer' : 'meter'
+  return new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'short', maximumFractionDigits: meters >= 1000 ? 1 : 0 }).format(value)
 }
 
 function distanceBetween(first, second) {
@@ -38,20 +40,21 @@ function distanceBetween(first, second) {
   return 6371000 * 2 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value))
 }
 
-function formatDuration(seconds) {
+function formatDuration(seconds, locale) {
   const minutes = Math.max(1, Math.round(seconds / 60))
-  if (minutes < 60) return `${minutes} min`
+  if (minutes < 60) return new Intl.NumberFormat(locale, { style: 'unit', unit: 'minute', unitDisplay: 'short' }).format(minutes)
   const hours = Math.floor(minutes / 60)
-  return `${hours} h ${minutes % 60} min`
+  const formatUnit = (value, unit) => new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'short' }).format(value)
+  return `${formatUnit(hours, 'hour')} ${formatUnit(minutes % 60, 'minute')}`
 }
 
-function formatManeuver(step) {
-  if (!step) return 'Sigue la ruta indicada'
+function formatManeuver(step, t) {
+  if (!step) return t('Sigue la ruta indicada')
   const type = step.maneuver?.type || 'continue'
-  const label = maneuverLabels[type] || 'Continúa'
+  const label = t(maneuverLabels[type] || 'Continúa')
   const modifier = step.maneuver?.modifier
-  const direction = modifier ? ` ${maneuverDirections[modifier] || modifier.replace('-', ' ')}` : ''
-  const road = step.name ? ` por ${step.name}` : ''
+  const direction = modifier ? ` ${t(maneuverDirections[modifier] || modifier.replace('-', ' '))}` : ''
+  const road = step.name ? ` ${t('por {road}', { road: step.name })}` : ''
   return `${label}${direction}${road}`
 }
 
@@ -142,15 +145,15 @@ function MapViewport({ location, route }) {
   return null
 }
 
-function MapControls({ location, route }) {
+function MapControls({ location, route, t }) {
   const map = useMap()
   return <div className="navigation-map-controls">
-    <button type="button" disabled={!location} onClick={() => location && map.setView([location.latitude, location.longitude], 16)}>Centrar GPS</button>
-    <button type="button" className={route ? 'is-selected' : ''} disabled={!route} onClick={() => route && map.fitBounds(route.coordinates, { padding: [35, 35] })}>Ver ruta</button>
+    <button type="button" disabled={!location} onClick={() => location && map.setView([location.latitude, location.longitude], 16)}>{t('Centrar GPS')}</button>
+    <button type="button" className={route ? 'is-selected' : ''} disabled={!route} onClick={() => route && map.fitBounds(route.coordinates, { padding: [35, 35] })}>{t('Ver ruta')}</button>
   </div>
 }
 
-function NavigationView({ location, speed, locationStatus, requestLocation, onSpeechActivity }) {
+function NavigationView({ location, speed, locationStatus, requestLocation, onSpeechActivity, t, locale }) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState([])
   const [destination, setDestination] = useState(null)
@@ -313,7 +316,7 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
     window.speechSynthesis.cancel()
     onSpeechActivity(false)
     const utterance = new SpeechSynthesisUtterance(message)
-    utterance.lang = navigator.language?.startsWith('es') ? navigator.language : 'es-MX'
+    utterance.lang = locale
     const finish = () => {
       if (speechUtteranceRef.current !== utterance) return
       speechUtteranceRef.current = null
@@ -330,7 +333,7 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
       finish()
       setStatus(error.message || 'No se pudo reproducir la indicación de voz.')
     }
-  }, [onSpeechActivity])
+  }, [locale, onSpeechActivity])
 
   useEffect(() => {
     if (isNavigating && voiceEnabled) return
@@ -344,7 +347,7 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
     if (remainingDistance <= 25) {
       if (!arrivalAnnouncedRef.current) {
         arrivalAnnouncedRef.current = true
-        announce('Has llegado a tu destino.', () => setIsNavigating(false))
+        announce(t('Has llegado a tu destino.'), () => setIsNavigating(false))
         setStatus('Has llegado a tu destino.')
       }
       return
@@ -355,22 +358,22 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
     if (distanceToNextStep <= 160 && !spokenMilestonesRef.current.has(`${stepKey}:near`)) {
       spokenMilestonesRef.current.add(`${stepKey}:near`)
       spokenMilestonesRef.current.add(`${stepKey}:early`)
-      announce(`En ${formatDistance(distanceToNextStep)}, ${formatManeuver(nextStep)}.`)
+      announce(t('En {distance}, {instruction}.', { distance: formatDistance(distanceToNextStep, locale), instruction: formatManeuver(nextStep, t) }))
     } else if (distanceToNextStep <= 700 && !spokenMilestonesRef.current.has(`${stepKey}:early`)) {
       spokenMilestonesRef.current.add(`${stepKey}:early`)
-      announce(`En ${formatDistance(distanceToNextStep)}, ${formatManeuver(nextStep)}.`)
+      announce(t('En {distance}, {instruction}.', { distance: formatDistance(distanceToNextStep, locale), instruction: formatManeuver(nextStep, t) }))
     }
-  }, [announce, distanceToNextStep, isNavigating, nextStep, nextStepIndex, remainingDistance, route, voiceEnabled])
+  }, [announce, distanceToNextStep, isNavigating, locale, nextStep, nextStepIndex, remainingDistance, route, t, voiceEnabled])
 
   return <section className="feature-view navigation-view" aria-labelledby="navigation-heading">
-    <div className="feature-heading"><div><p className="eyebrow">MAPA Y RUTAS</p><h1 id="navigation-heading">Navegación</h1></div></div>
+    <div className="feature-heading"><div><p className="eyebrow">{t('MAPA Y RUTAS')}</p><h1 id="navigation-heading">{t('Navegación')}</h1></div></div>
 
     <form className="navigation-search" onSubmit={searchPlaces}>
-      <label className="sr-only" htmlFor="navigation-destination">Buscar destino</label>
-      <input id="navigation-destination" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar ciudad, dirección o lugar…" />
-      <button type="submit" disabled={isSearching || !query.trim()}>{isSearching ? 'Buscando…' : 'Buscar'}</button>
+      <label className="sr-only" htmlFor="navigation-destination">{t('Buscar destino')}</label>
+      <input id="navigation-destination" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Buscar ciudad, dirección o lugar…')} />
+      <button type="submit" disabled={isSearching || !query.trim()}>{isSearching ? t('Buscando…') : t('Buscar')}</button>
     </form>
-    {status && <p className={`navigation-message ${status.includes('No se pudo') || status.includes('No se encontró') ? 'is-error' : ''}`} role="status">{status}</p>}
+    {status && <p className={`navigation-message ${status.includes('No se pudo') || status.includes('No se encontró') ? 'is-error' : ''}`} role="status">{t(status)}</p>}
     {results.length > 0 && <ul className="navigation-results">{results.map((place) => <li key={place.place_id}>
       <button type="button" onClick={() => chooseDestination(place)}><strong>{place.name}</strong><span>{place.address}</span></button>
     </li>)}</ul>}
@@ -383,16 +386,16 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
           {destination && <Marker position={[destination.latitude, destination.longitude]} icon={destinationIcon} />}
           {routeCoordinates.length > 0 && <Polyline positions={routeCoordinates} pathOptions={{ color: '#327b72', weight: 5, opacity: 0.85 }} />}
           <MapViewport location={location} route={route} />
-          <MapControls location={location} route={route} />
+          <MapControls location={location} route={route} t={t} />
         </MapContainer>
-        {!location && <div className="navigation-map-overlay"><strong>Activa la ubicación para empezar</strong><span className="navigation-loading">{locationStatus}</span><button className="location-request-button" type="button" onClick={() => requestLocation(true)}>Solicitar ubicación</button></div>}
+        {!location && <div className="navigation-map-overlay"><strong>{t('Activa la ubicación para empezar')}</strong><span className="navigation-loading">{t(locationStatus)}</span><button className="location-request-button" type="button" onClick={() => requestLocation(true)}>{t('Solicitar ubicación')}</button></div>}
       </div>
 
-      <aside className="navigation-info" aria-label="Información de ruta">
-        <div className="navigation-destination"><p className="eyebrow">DESTINO</p><strong>{destination?.name || 'Busca un lugar para comenzar'}</strong>{destination && <span className="navigation-loading">{destination.address}</span>}</div>
+      <aside className="navigation-info" aria-label={t('INFORMACIÓN DE RUTA')}>
+        <div className="navigation-destination"><p className="eyebrow">{t('DESTINO')}</p><strong>{destination?.name || t('Busca un lugar para comenzar')}</strong>{destination && <span className="navigation-loading">{destination.address}</span>}</div>
         {route && <>
-          <div className="navigation-route-stats"><strong>{formatDistance(isNavigating ? remainingDistance : route.distance)}</strong><span>{formatDuration(isNavigating ? remainingDuration : route.duration)}</span></div>
-          <div className="navigation-next-turn"><p className="eyebrow">{isNavigating ? 'SIGUIENTE INDICACIÓN' : 'INICIO DE RUTA'}</p><strong>{formatManeuver(nextStep)}</strong><span className="navigation-loading">{nextStep ? `En ${formatDistance(distanceToNextStep)}` : ''}</span></div>
+          <div className="navigation-route-stats"><strong>{formatDistance(isNavigating ? remainingDistance : route.distance, locale)}</strong><span>{formatDuration(isNavigating ? remainingDuration : route.duration, locale)}</span></div>
+          <div className="navigation-next-turn"><p className="eyebrow">{t(isNavigating ? 'SIGUIENTE INDICACIÓN' : 'INICIO DE RUTA')}</p><strong>{formatManeuver(nextStep, t)}</strong><span className="navigation-loading">{nextStep ? t('En {distance}', { distance: formatDistance(distanceToNextStep, locale) }) : ''}</span></div>
           <div className="navigation-guidance-controls">
             <button type="button" className="navigation-start" onClick={() => {
               if (!isNavigating) {
@@ -406,20 +409,20 @@ function NavigationView({ location, speed, locationStatus, requestLocation, onSp
               }
               setIsNavigating((active) => !active)
               setStatus(isNavigating ? 'Navegación finalizada.' : 'Navegación iniciada. Sigue las indicaciones de la ruta.')
-            }}>{isNavigating ? 'Finalizar navegación' : 'Iniciar navegación'}</button>
+            }}>{t(isNavigating ? 'Finalizar navegación' : 'Iniciar navegación')}</button>
             <button
               type="button"
               className={`navigation-voice-toggle ${voiceEnabled ? 'is-enabled' : ''}`}
               onClick={() => setVoiceEnabled((enabled) => !enabled)}
               disabled={!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined'}
               aria-pressed={voiceEnabled}
-              title={!('speechSynthesis' in window) ? 'Este navegador no admite voz' : undefined}
-            >{voiceEnabled ? 'Voz activada' : 'Voz desactivada'}</button>
+              title={!('speechSynthesis' in window) ? t('Este navegador no admite voz') : undefined}
+            >{t(voiceEnabled ? 'Voz activada' : 'Voz desactivada')}</button>
           </div>
         </>}
-        <div className="navigation-speed">Velocidad actual <strong>{Number.isFinite(speed) ? `${Math.round(speed)} km/h` : '—'}</strong></div>
-        <div className="navigation-gps-status"><span className={`status-dot ${location ? 'active' : ''}`} />{locationStatus}</div>
-        {destination && <button className="navigation-cancel" type="button" onClick={clearDestination}>Cancelar destino</button>}
+        <div className="navigation-speed">{t('Velocidad actual')} <strong>{Number.isFinite(speed) ? `${Math.round(speed)} km/h` : '—'}</strong></div>
+        <div className="navigation-gps-status"><span className={`status-dot ${location ? 'active' : ''}`} />{t(locationStatus)}</div>
+        {destination && <button className="navigation-cancel" type="button" onClick={clearDestination}>{t('Cancelar destino')}</button>}
       </aside>
     </div>
   </section>

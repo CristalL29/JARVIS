@@ -18,14 +18,14 @@ function toDateTimeInput(value) {
   return new Date(date.getTime() - offset).toISOString().slice(0, 16)
 }
 
-function formatDate(value) {
-  if (!value) return 'Sin definir'
+function formatDate(value, locale, t) {
+  if (!value) return t('Sin definir')
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'Fecha inválida'
-  return new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' }).format(date)
+  if (Number.isNaN(date.getTime())) return t('Fecha inválida')
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
 }
 
-export default function ChecklistView({ tasks, setTasks }) {
+export default function ChecklistView({ tasks, setTasks, t, locale }) {
   const [title, setTitle] = useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
@@ -70,53 +70,53 @@ export default function ChecklistView({ tasks, setTasks }) {
 
   return <section className="feature-view maintenance-view checklist-view">
     <div className="feature-heading">
-      <div><p className="eyebrow">INSPECCIÓN PREVIA AL VIAJE</p><h1>Mantenimiento</h1></div>
-      <span className="task-count">{activeTasks.filter((task) => !task.isCompleted).length} pendientes</span>
+      <div><p className="eyebrow">{t('INSPECCIÓN PREVIA AL VIAJE')}</p><h1>{t('Mantenimiento')}</h1></div>
+      <span className="task-count">{t('{count} pendientes', { count: activeTasks.filter((task) => !task.isCompleted).length })}</span>
     </div>
 
     <form className="checklist-form" onSubmit={addTask}>
-      <label className="checklist-field checklist-title-field"><span>Inspección</span><input aria-label="Nueva tarea" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Ej. Revisar cinturones y extintor" /></label>
-      <label className="checklist-field"><span>Inicio</span><input aria-label="Fecha y hora de inicio" type="datetime-local" value={startDate} onChange={(event) => setStartDate(event.target.value)} /></label>
-      <label className="checklist-field"><span>Límite</span><input aria-label="Fecha y hora límite" type="datetime-local" value={endDate} onChange={(event) => setEndDate(event.target.value)} /></label>
-      <button className="checklist-add-button" type="submit" disabled={!title.trim()}>Añadir tarea <span aria-hidden="true">+</span></button>
+      <label className="checklist-field checklist-title-field"><span>{t('Inspección')}</span><input aria-label={t('Nueva tarea')} value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t('Ej. Revisar cinturones y extintor')} /></label>
+      <label className="checklist-field"><span>{t('Inicio')}</span><input aria-label={t('Fecha y hora de inicio')} type="datetime-local" value={startDate} onChange={(event) => setStartDate(event.target.value)} /></label>
+      <label className="checklist-field"><span>{t('Límite')}</span><input aria-label={t('Fecha y hora límite')} type="datetime-local" value={endDate} onChange={(event) => setEndDate(event.target.value)} /></label>
+      <button className="checklist-add-button" type="submit" disabled={!title.trim()}>{t('Añadir tarea')} <span aria-hidden="true">+</span></button>
     </form>
-    {error && <p className="checklist-error" role="alert">{error}</p>}
+    {error && <p className="checklist-error" role="alert">{t(error)}</p>}
 
     <div className="checklist-toolbar">
-      <div className="checklist-tabs" aria-label="Mostrar tareas">
-        <button type="button" className={!showArchived ? 'is-active' : ''} onClick={() => setShowArchived(false)}>Pendientes / activas <span>{activeTasks.length}</span></button>
-        <button type="button" className={showArchived ? 'is-active' : ''} onClick={() => setShowArchived(true)}>Historial archivado <span>{archivedTasks.length}</span></button>
+      <div className="checklist-tabs" aria-label={t('Mostrar tareas')}>
+        <button type="button" className={!showArchived ? 'is-active' : ''} onClick={() => setShowArchived(false)}>{t('Pendientes / activas')} <span>{activeTasks.length}</span></button>
+        <button type="button" className={showArchived ? 'is-active' : ''} onClick={() => setShowArchived(true)}>{t('Historial archivado')} <span>{archivedTasks.length}</span></button>
       </div>
       <button className="notification-button" type="button" onClick={async () => {
         const permission = await requestChecklistNotifications()
         setError(permission === 'granted' ? '' : permission === 'denied' ? 'Las notificaciones están bloqueadas en el navegador.' : 'Este navegador no admite notificaciones locales.')
-      }}>Activar recordatorios</button>
+      }}>{t('Activar recordatorios')}</button>
     </div>
 
     {showArchived ? <div className="checklist-items">
       {archivedTasks.map((task) => <article className="checklist-item" key={task.id}>
-        <div className="checklist-item-content"><strong>{task.title}</strong><div className="checklist-dates"><span><b>Inicio:</b> {formatDate(task.startDate)}</span><span><b>Límite:</b> {formatDate(task.endDate)}</span></div></div>
-        <div className="checklist-actions"><button type="button" onClick={() => updateTasks(archiveChecklistTask, task.id)}>Restaurar</button><button className="checklist-delete" type="button" onClick={() => updateTasks(deleteChecklistTask, task.id)}>Eliminar</button></div>
+        <div className="checklist-item-content"><strong>{t(task.title)}</strong><div className="checklist-dates"><span><b>{t('Inicio')}:</b> {formatDate(task.startDate, locale, t)}</span><span><b>{t('Límite')}:</b> {formatDate(task.endDate, locale, t)}</span></div></div>
+        <div className="checklist-actions"><button type="button" onClick={() => updateTasks(archiveChecklistTask, task.id)}>{t('Restaurar')}</button><button className="checklist-delete" type="button" onClick={() => updateTasks(deleteChecklistTask, task.id)}>{t('Eliminar')}</button></div>
       </article>)}
-      {!archivedTasks.length && <div className="checklist-empty"><strong>No hay tareas archivadas</strong><span>Las tareas archivadas aparecerán aquí.</span></div>}
+      {!archivedTasks.length && <div className="checklist-empty"><strong>{t('No hay tareas archivadas')}</strong><span>{t('Las tareas archivadas aparecerán aquí.')}</span></div>}
     </div> : <div className="checklist-items">
       {activeTasks.map((task) => <article className={`checklist-item${task.isCompleted ? ' is-completed' : ''}`} key={task.id}>
-        <button className="checklist-complete" type="button" aria-label={task.isCompleted ? `Reabrir ${task.title}` : `Completar ${task.title}`} aria-pressed={task.isCompleted} onClick={() => updateTasks(toggleChecklistTask, task.id)}><span aria-hidden="true">{task.isCompleted ? '✓' : ''}</span></button>
+        <button className="checklist-complete" type="button" aria-label={t(task.isCompleted ? 'Reabrir {title}' : 'Completar {title}', { title: t(task.title) })} aria-pressed={task.isCompleted} onClick={() => updateTasks(toggleChecklistTask, task.id)}><span aria-hidden="true">{task.isCompleted ? '✓' : ''}</span></button>
         <div className="checklist-item-content">
-          <strong>{task.title}</strong>
+          <strong>{t(task.title)}</strong>
           {editingDatesId === task.id ? <div className="checklist-date-editor">
-            <label>Inicio<input type="datetime-local" value={editingStartDate} onChange={(event) => setEditingStartDate(event.target.value)} /></label>
-            <label>Límite<input type="datetime-local" value={editingEndDate} onChange={(event) => setEditingEndDate(event.target.value)} /></label>
-            <div><button type="button" onClick={() => saveTaskDates(task.id)}>Guardar fechas</button><button type="button" onClick={() => { setEditingDatesId(null); setError('') }}>Cancelar</button></div>
-          </div> : <div className="checklist-dates"><span><b>Inicio:</b> {formatDate(task.startDate)}</span><span><b>Límite:</b> {formatDate(task.endDate)}</span></div>}
+            <label>{t('Inicio')}<input type="datetime-local" value={editingStartDate} onChange={(event) => setEditingStartDate(event.target.value)} /></label>
+            <label>{t('Límite')}<input type="datetime-local" value={editingEndDate} onChange={(event) => setEditingEndDate(event.target.value)} /></label>
+            <div><button type="button" onClick={() => saveTaskDates(task.id)}>{t('Guardar fechas')}</button><button type="button" onClick={() => { setEditingDatesId(null); setError('') }}>{t('Cancelar')}</button></div>
+          </div> : <div className="checklist-dates"><span><b>{t('Inicio')}:</b> {formatDate(task.startDate, locale, t)}</span><span><b>{t('Límite')}:</b> {formatDate(task.endDate, locale, t)}</span></div>}
         </div>
         <div className="checklist-actions">
-          <button type="button" onClick={() => startEditingDates(task)}>Editar fechas</button>
-          <button type="button" onClick={() => updateTasks(archiveChecklistTask, task.id)}>Archivar</button>
-          <button className="checklist-delete" type="button" onClick={() => updateTasks(deleteChecklistTask, task.id)}>Eliminar</button>
+          <button type="button" onClick={() => startEditingDates(task)}>{t('Editar fechas')}</button>
+          <button type="button" onClick={() => updateTasks(archiveChecklistTask, task.id)}>{t('Archivar')}</button>
+          <button className="checklist-delete" type="button" onClick={() => updateTasks(deleteChecklistTask, task.id)}>{t('Eliminar')}</button>
         </div>
       </article>)}
-      {!activeTasks.length && <div className="checklist-empty"><strong>No hay tareas activas</strong><span>Añade una inspección para comenzar.</span></div>}
+      {!activeTasks.length && <div className="checklist-empty"><strong>{t('No hay tareas activas')}</strong><span>{t('Añade una inspección para comenzar.')}</span></div>}
     </div>}
   </section>
 }

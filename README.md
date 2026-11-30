@@ -11,7 +11,7 @@ JARVIS es un prototipo de tablero web adaptable para navegador y móvil. Reúne 
 - **Multimedia:** reproducción de archivos de audio locales y conexión opcional con Spotify.
 - **YouTube:** búsqueda y reproducción de videos incrustados. El inicio de sesión que muestra esta sección es una demostración; no autentica una cuenta de Google o YouTube.
 - **PWA:** se puede instalar desde navegadores compatibles y guarda una copia de la interfaz para facilitar la carga sin conexión. Las funciones que dependen de Internet siguen necesitando conexión.
-- **Voz y apariencia:** lectura en voz alta, comandos de voz y tema claro/oscuro cuando el navegador ofrece las funciones necesarias.
+- **Idiomas, voz y apariencia:** selecciona entre 12 idiomas para la interfaz (español por defecto); la elección se guarda en el dispositivo y también se usa para los comandos de voz. Incluye lectura en voz alta y tema claro/oscuro cuando el navegador ofrece esas funciones.
 
 La velocidad, ubicación y batería son las del dispositivo, no las del vehículo. El bloqueo de video de YouTube usa la velocidad estimada por el GPS del dispositivo y un estado de freno de estacionamiento fijo en el código; no recibe datos del vehículo ni constituye una función de seguridad.
 

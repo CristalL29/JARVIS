@@ -49,7 +49,7 @@ function formatSpotifyDuration(milliseconds) {
   return `${Math.floor(totalSeconds / 60)}:${String(totalSeconds % 60).padStart(2, '0')}`
 }
 
-function SpotifyPlayer({ hidden, ducked = false }) {
+function SpotifyPlayer({ hidden, ducked = false, t }) {
   const [isConnected, setIsConnected] = useState(() => Boolean(sessionStorage.getItem(TOKEN_STORAGE_KEY)))
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
@@ -242,26 +242,26 @@ function SpotifyPlayer({ hidden, ducked = false }) {
     }
   }
 
-  return <section className="media-player spotify-player media-source-panel" aria-label="Reproductor de Spotify" hidden={hidden}>
+  return <section className="media-player spotify-player media-source-panel" aria-label={t('Reproductor de Spotify')} hidden={hidden}>
     <div className="media-art spotify-art" aria-hidden="true"><span>♫</span><strong>SPOTIFY</strong></div>
     <div className="media-content">
-      <p className="eyebrow">REPRODUCCIÓN EN LÍNEA</p>
+      <p className="eyebrow">{t('REPRODUCCIÓN EN LÍNEA')}</p>
       <h2>Spotify</h2>
       {!CLIENT_ID ? <>
-        <p>Para conectar Spotify, define el Client ID en <code>.env</code> y registra esta URL en la configuración de tu aplicación de Spotify for Developers.</p>
-        <p className="spotify-setup-hint">Variable requerida: <code>VITE_SPOTIFY_CLIENT_ID</code>. No uses ni publiques un Client Secret en esta aplicación web.</p>
+        <p>{t('Para conectar Spotify, define el Client ID en .env y registra esta URL en la configuración de tu aplicación de Spotify for Developers.')}</p>
+        <p className="spotify-setup-hint">{t('Variable requerida: VITE_SPOTIFY_CLIENT_ID. No uses ni publiques un Client Secret en esta aplicación web.')}</p>
       </> : !isConnected ? <>
-        <p>Conecta tu cuenta mediante la autorización oficial de Spotify. JARVIS no recibe ni almacena tu contraseña.</p>
-        <button className="spotify-button" type="button" onClick={connectSpotify}>Conectar con Spotify</button>
-        <p className="spotify-setup-hint">Registra esta Redirect URI exactamente en Spotify for Developers: <code>{getRedirectUri()}</code></p>
+        <p>{t('Conecta tu cuenta mediante la autorización oficial de Spotify. JARVIS no recibe ni almacena tu contraseña.')}</p>
+        <button className="spotify-button" type="button" onClick={connectSpotify}>{t('Conectar con Spotify')}</button>
+        <p className="spotify-setup-hint">{t('Registra esta Redirect URI exactamente en Spotify for Developers:')} <code>{getRedirectUri()}</code></p>
       </> : <>
         <div className="spotify-connected-row">
-          <span className="spotify-connection-indicator">Cuenta conectada</span>
-          <button className="text-button" type="button" onClick={disconnectSpotify}>Desconectar</button>
+          <span className="spotify-connection-indicator">{t('Cuenta conectada')}</span>
+          <button className="text-button" type="button" onClick={disconnectSpotify}>{t('Desconectar')}</button>
         </div>
         <form className="spotify-search" onSubmit={searchTracks}>
-          <input ref={searchInputRef} type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar canción o artista" aria-label="Buscar en Spotify" />
-          <button className="spotify-button" type="submit">Buscar</button>
+          <input ref={searchInputRef} type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t('Buscar canción o artista')} aria-label={t('Buscar en Spotify')} />
+          <button className="spotify-button" type="submit">{t('Buscar')}</button>
         </form>
         {currentTrack && <div className="spotify-current-track">
           <strong title={currentTrack.name}>{currentTrack.name}</strong>
@@ -269,27 +269,27 @@ function SpotifyPlayer({ hidden, ducked = false }) {
           <small>{formatSpotifyDuration(currentTrack.duration_ms)}</small>
         </div>}
         <div className="media-controls spotify-controls">
-          <button className="media-control-button" type="button" onClick={() => runPlayerAction('previousTrack')} disabled={!deviceId} aria-label="Canción anterior" title="Canción anterior">|‹</button>
-          <button className="media-control-button media-play-button" type="button" onClick={() => runPlayerAction('togglePlay')} disabled={!deviceId} aria-label={isPlaying ? 'Pausar Spotify' : 'Reproducir Spotify'} title={isPlaying ? 'Pausar' : 'Reproducir'}>{isPlaying ? 'Ⅱ' : '▶'}</button>
-          <button className="media-control-button" type="button" onClick={() => runPlayerAction('nextTrack')} disabled={!deviceId} aria-label="Siguiente canción" title="Siguiente canción">›|</button>
-          <label className="volume-control"><span>Volumen</span><input type="range" min="0" max="1" step="0.01" value={volume} onChange={(event) => {
+          <button className="media-control-button" type="button" onClick={() => runPlayerAction('previousTrack')} disabled={!deviceId} aria-label={t('Canción anterior')} title={t('Canción anterior')}>|‹</button>
+          <button className="media-control-button media-play-button" type="button" onClick={() => runPlayerAction('togglePlay')} disabled={!deviceId} aria-label={t(isPlaying ? 'Pausar Spotify' : 'Reproducir Spotify')} title={t(isPlaying ? 'Pausar' : 'Reproducir')}>{isPlaying ? 'Ⅱ' : '▶'}</button>
+          <button className="media-control-button" type="button" onClick={() => runPlayerAction('nextTrack')} disabled={!deviceId} aria-label={t('Siguiente canción')} title={t('Siguiente canción')}>›|</button>
+          <label className="volume-control"><span>{t('Volumen')}</span><input type="range" min="0" max="1" step="0.01" value={volume} onChange={(event) => {
             const nextVolume = Number(event.target.value)
             volumeRef.current = nextVolume
             setVolume(nextVolume)
             playerRef.current?.setVolume(nextVolume * (ducked ? 0.2 : 1))
               .catch((playerError) => setError(playerError.message || 'No se pudo ajustar el volumen de Spotify.'))
-          }} aria-label="Volumen de Spotify" /></label>
+          }} aria-label={t('Volumen de Spotify')} /></label>
         </div>
-        {results.length > 0 && <ol className="media-track-list spotify-track-list" aria-label="Resultados de búsqueda de Spotify">{results.map((track) => <li key={track.id}>
+        {results.length > 0 && <ol className="media-track-list spotify-track-list" aria-label={t('Resultados de búsqueda de Spotify')}>{results.map((track) => <li key={track.id}>
           <button type="button" onClick={() => playTrack(track)} title={`${track.name} — ${track.artists.map((artist) => artist.name).join(', ')}`}>
             <span>{track.name} <small>{track.artists.map((artist) => artist.name).join(', ')} · {formatSpotifyDuration(track.duration_ms)}</small></span>
             <span aria-hidden="true">▶</span>
           </button>
         </li>)}</ol>}
-        <p className="spotify-note">La reproducción web requiere Spotify Premium y conexión a Internet.</p>
+        <p className="spotify-note">{t('La reproducción web requiere Spotify Premium y conexión a Internet.')}</p>
       </>}
-      {status && <p className="spotify-status" role="status">{status}</p>}
-      {error && <p className="storage-error spotify-error" role="alert">{error}</p>}
+      {status && <p className="spotify-status" role="status">{t(status)}</p>}
+      {error && <p className="storage-error spotify-error" role="alert">{t(error)}</p>}
     </div>
   </section>
 }

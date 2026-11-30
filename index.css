@@ -15,7 +15,7 @@
   --shadow: rgba(30, 66, 45, .12);
   --backdrop: rgba(9, 24, 16, .6);
   --button-text: #ffffff;
-  --display: 'Segoe UI', sans-serif;
+  --display: 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
   --sans: 'Segoe UI', 'Aptos', sans-serif;
   color: var(--text);
   background: var(--bg);

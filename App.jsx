@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import './App.css'
+import { languageOptions, translate } from './i18n.js'
 import NavigationView from './components/NavigationView.jsx'
 import ChecklistView from './components/ChecklistView.jsx'
 import StorageView from './StorageView.jsx'
@@ -37,17 +38,18 @@ function getWeatherCondition(code) {
   return { main: 'Clouds', description: 'Condición variable', icon: 'clouds' }
 }
 
-function formatDuration(seconds) {
+function formatDuration(seconds, locale) {
   if (!Number.isFinite(seconds) || seconds < 0) return '--'
   const hours = Math.floor(seconds / 3600)
   const minutes = Math.floor((seconds % 3600) / 60)
-  return `${hours} h ${minutes} min`
+  const formatUnit = (value, unit) => new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'short' }).format(value)
+  return `${formatUnit(hours, 'hour')} ${formatUnit(minutes, 'minute')}`
 }
 
-function getGreeting(date) {
+function getGreeting(date, t) {
   const hour = date.getHours()
-  if (hour < 5 || hour >= 19) return 'Buenas noches'
-  return hour < 12 ? 'Buenos días' : 'Buenas tardes'
+  if (hour < 5 || hour >= 19) return t('Buenas noches')
+  return hour < 12 ? t('Buenos días') : t('Buenas tardes')
 }
 
 function readBatteryHistory() {
@@ -170,6 +172,12 @@ function WeatherIcon({ code, description, className = '' }) {
 }
 
 function App() {
+  const [interfaceLanguage, setInterfaceLanguage] = useState(() => {
+    const savedLanguage = localStorage.getItem('jarvis-interface-language')
+    return languageOptions.some(({ code }) => code === savedLanguage) ? savedLanguage : 'es'
+  })
+  const t = useCallback((key, values) => translate(interfaceLanguage, key, values), [interfaceLanguage])
+  const locale = languageOptions.find(({ code }) => code === interfaceLanguage)?.locale || 'es-MX'
   const [theme, setTheme] = useState(() => localStorage.getItem('dashboard-theme') || 'dark')
   const [activeTab, setActiveTab] = useState(() => {
     const parameters = new URLSearchParams(window.location.search)
@@ -179,7 +187,6 @@ function App() {
   const [isReading, setIsReading] = useState(false)
   const [isListening, setIsListening] = useState(false)
   const [voiceStatus, setVoiceStatus] = useState('')
-  const [voiceLanguage, setVoiceLanguage] = useState(() => localStorage.getItem('voice-command-language') || 'auto')
   const voiceRecognitionRef = useRef(null)
   const pendingVoiceReplyRef = useRef('')
   const [maintenanceTasks, setMaintenanceTasks] = useState(loadChecklistTasks)
@@ -214,13 +221,16 @@ function App() {
   const [weatherStatus, setWeatherStatus] = useState('')
 
   useEffect(() => {
+    localStorage.setItem('jarvis-interface-language', interfaceLanguage)
+    document.documentElement.lang = interfaceLanguage
+    document.documentElement.dir = interfaceLanguage === 'ar' ? 'rtl' : 'ltr'
+    document.title = t('JARVIS · Panel personal')
+  }, [interfaceLanguage, t])
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme
     localStorage.setItem('dashboard-theme', theme)
   }, [theme])
-
-  useEffect(() => {
-    localStorage.setItem('voice-command-language', voiceLanguage)
-  }, [voiceLanguage])
 
   useEffect(() => {
     saveChecklistTasks(maintenanceTasks)
@@ -575,10 +585,10 @@ function App() {
     const clickControl = (id) => document.getElementById(id)?.click()
     const handlers = {
       play: () => {
-        if (document.getElementById('media-toggle')?.getAttribute('aria-label') === 'Reproducir') clickControl('media-toggle')
+        if (document.getElementById('media-toggle')?.getAttribute('aria-label') === t('Reproducir')) clickControl('media-toggle')
       },
       pause: () => {
-        if (document.getElementById('media-toggle')?.getAttribute('aria-label') === 'Pausar') clickControl('media-toggle')
+        if (document.getElementById('media-toggle')?.getAttribute('aria-label') === t('Pausar')) clickControl('media-toggle')
       },
       previoustrack: () => clickControl('media-previous'),
       nexttrack: () => clickControl('media-next'),
@@ -589,13 +599,13 @@ function App() {
     return () => Object.keys(handlers).forEach((action) => {
       try { navigator.mediaSession.setActionHandler(action, null) } catch { /* Acción no admitida por el navegador. */ }
     })
-  }, [currentTrackName])
+  }, [currentTrackName, t])
   const tabs = [
-    { id: 'dashboard', label: 'Dashboard', icon: '⌂' },
-    { id: 'navigation', label: 'Navegación', icon: '⌖' },
-    { id: 'maintenance', label: 'Mantenimiento', icon: '▦' },
-    { id: 'storage', label: 'Almacenamiento', icon: '▤' },
-    { id: 'multimedia', label: 'Multimedia', icon: '♫' },
+    { id: 'dashboard', label: t('Dashboard'), icon: '⌂' },
+    { id: 'navigation', label: t('Navegación'), icon: '⌖' },
+    { id: 'maintenance', label: t('Mantenimiento'), icon: '▦' },
+    { id: 'storage', label: t('Almacenamiento'), icon: '▤' },
+    { id: 'multimedia', label: t('Multimedia'), icon: '♫' },
     { id: 'youtube', label: 'YouTube', icon: '▶' },
   ]
   const selectTab = (tabId) => {
@@ -604,9 +614,9 @@ function App() {
     playTabSound()
   }
   const setReadingVoice = (utterance) => {
-    utterance.lang = 'es-ES'
-    const spanishVoice = window.speechSynthesis.getVoices().find((voice) => voice.lang.toLowerCase().startsWith('es'))
-    if (spanishVoice) utterance.voice = spanishVoice
+    utterance.lang = locale
+    const matchingVoice = window.speechSynthesis.getVoices().find((voice) => voice.lang.toLowerCase().startsWith(interfaceLanguage))
+    if (matchingVoice) utterance.voice = matchingVoice
   }
   const speakWithReadingVoice = (text) => {
     if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance === 'undefined') return
@@ -660,16 +670,16 @@ function App() {
   const answerVoiceQuestion = (question) => {
     const asksForDate = /(^|\s)(que dia|que fecha|fecha de hoy|what day|what date|today is|weekday)(\s|$)/.test(question)
     if (asksForDate) {
-      const today = new Intl.DateTimeFormat('es', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())
-      return `Hoy es ${today}.`
+      const today = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())
+      return t('Hoy es {date}.', { date: today })
     }
 
     const asksForForecast = ['pronostico', 'forecast', 'prevision', 'tomorrow', 'manana', 'proximos dias'].some((term) => question.includes(term))
     if (['humedad', 'humidity', 'humidite', 'feuchtigkeit', 'umidita', 'umidade', '湿度', '습도', 'आर्द्रता', 'влажность', 'الرطوبة'].some((term) => question.includes(term))) {
       if (asksForForecast && weather?.days?.length) {
         const forecastDay = weather.days[0]
-        const dayName = new Intl.DateTimeFormat('es', { weekday: 'long' }).format(new Date(`${forecastDay.localDate}T12:00:00`))
-        return `El ${dayName}, la humedad prevista es del ${forecastDay.main.humidity} por ciento, con máxima de ${Math.round(forecastDay.main.temp_max)} y mínima de ${Math.round(forecastDay.main.temp_min)} grados Celsius.`
+        const dayName = new Intl.DateTimeFormat(locale, { weekday: 'long' }).format(new Date(`${forecastDay.localDate}T12:00:00`))
+        return t('El {day} la humedad prevista es del {humidity} por ciento, con máxima de {high} y mínima de {low} grados Celsius.', { day: dayName, humidity: forecastDay.main.humidity, high: Math.round(forecastDay.main.temp_max), low: Math.round(forecastDay.main.temp_min) })
       }
       return weather
         ? `La humedad actual en ${weather.current.name} es del ${weather.current.main.humidity} por ciento.`
@@ -695,21 +705,11 @@ function App() {
     if (asksForForecast) {
       if (!weather?.days?.length) return 'No hay pronóstico disponible ahora mismo.'
       const nextDay = weather.days[0]
-      const dayName = new Intl.DateTimeFormat('es', { weekday: 'long' }).format(new Date(`${nextDay.localDate}T12:00:00`))
-      return `El ${dayName}: ${weatherDescriptions[nextDay.weather[0].main.toLowerCase()] || nextDay.weather[0].description}, máxima de ${Math.round(nextDay.main.temp_max)} grados Celsius, mínima de ${Math.round(nextDay.main.temp_min)} grados y humedad del ${nextDay.main.humidity} por ciento.`
+      const dayName = new Intl.DateTimeFormat(locale, { weekday: 'long' }).format(new Date(`${nextDay.localDate}T12:00:00`))
+      return t('El {day}: {condition}, máxima de {high} grados Celsius, mínima de {low} grados y humedad del {humidity} por ciento.', { day: dayName, condition: t(weatherDescriptions[nextDay.weather[0].main.toLowerCase()] || nextDay.weather[0].description), high: Math.round(nextDay.main.temp_max), low: Math.round(nextDay.main.temp_min), humidity: nextDay.main.humidity })
     }
 
     return null
-  }
-  const getRecognitionLanguage = () => {
-    if (voiceLanguage !== 'auto') return voiceLanguage
-    const browserLanguage = navigator.language || 'es-ES'
-    if (browserLanguage.includes('-')) return browserLanguage
-    const regionalDefaults = {
-      ar: 'ar-SA', de: 'de-DE', en: 'en-US', es: 'es-ES', fr: 'fr-FR', hi: 'hi-IN',
-      it: 'it-IT', ja: 'ja-JP', ko: 'ko-KR', pt: 'pt-BR', ru: 'ru-RU', zh: 'zh-CN',
-    }
-    return regionalDefaults[browserLanguage.toLowerCase()] || browserLanguage
   }
   const togglePageReading = () => {
     if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance === 'undefined') {
@@ -731,7 +731,7 @@ function App() {
     utterance.onend = () => setIsReading(false)
     utterance.onerror = () => setIsReading(false)
     setIsReading(true)
-    setVoiceStatus('Leyendo la página en español.')
+    setVoiceStatus('Leyendo la página.')
     window.speechSynthesis.speak(utterance)
   }
   const toggleVoiceHelp = () => {
@@ -752,12 +752,12 @@ function App() {
     setIsReading(false)
     pendingVoiceReplyRef.current = ''
     const recognition = new Recognition()
-    recognition.lang = getRecognitionLanguage()
+    recognition.lang = locale
     recognition.interimResults = false
     recognition.maxAlternatives = 1
     recognition.onstart = () => {
       setIsListening(true)
-      setVoiceStatus(`Escuchando comandos en ${recognition.lang}.`)
+      setVoiceStatus(t('Escuchando comandos en {language}.', { language: recognition.lang }))
     }
     const finishWithReply = (reply) => {
       setVoiceStatus(reply)
@@ -844,139 +844,133 @@ function App() {
           <span>{assistantName}<span className="brand-period">.</span></span>
         </a>
         <div className="topbar-actions">
-          <span className="updated-label">PANEL PERSONAL</span>
-          <span className="sr-only" aria-live="polite" aria-atomic="true">{voiceStatus}</span>
-          <button className={`icon-button voice-button ${isReading ? 'is-active' : ''}`} type="button" onClick={togglePageReading} aria-label={isReading ? 'Detener lectura de la página' : 'Leer la página en voz alta'} aria-pressed={isReading} title={isReading ? 'Detener lectura' : 'Leer página en voz alta'}>
+          <span className="updated-label">{t('PANEL PERSONAL')}</span>
+          <span className="sr-only" aria-live="polite" aria-atomic="true">{t(voiceStatus)}</span>
+          <button className={`icon-button voice-button ${isReading ? 'is-active' : ''}`} type="button" onClick={togglePageReading} aria-label={t(isReading ? 'Detener lectura de la página' : 'Leer la página en voz alta')} aria-pressed={isReading} title={t(isReading ? 'Detener lectura' : 'Leer página en voz alta')}>
             <span aria-hidden="true">{isReading ? '■' : '◖))'}</span>
           </button>
-          <button className={`icon-button voice-button ${isListening ? 'is-active' : ''}`} type="button" onClick={toggleVoiceHelp} aria-label={isListening ? 'Detener comandos de voz' : 'Iniciar comandos de voz'} aria-pressed={isListening} title="Comandos de voz en el idioma seleccionado">
+          <button className={`icon-button voice-button ${isListening ? 'is-active' : ''}`} type="button" onClick={toggleVoiceHelp} aria-label={t(isListening ? 'Detener comandos de voz' : 'Iniciar comandos de voz')} aria-pressed={isListening} title={t('Comandos de voz en el idioma seleccionado')}>
             <span aria-hidden="true">{isListening ? '■' : '🎙'}</span>
           </button>
-          <label className="sr-only" htmlFor="voice-command-language">Idioma para reconocer comandos, por ejemplo es-ES, en-US o fr-CA</label>
-          <input id="voice-command-language" className="voice-language-select" list="voice-command-languages" value={voiceLanguage} onChange={(event) => setVoiceLanguage(event.target.value.trim() || 'auto')} title="Idioma de reconocimiento: elige uno o escribe un código como fr-CA" />
-          <datalist id="voice-command-languages">
-            <option value="auto" label="Idioma del dispositivo" />
-            <option value="es-ES" label="Español" />
-            <option value="en-US" label="English" />
-            <option value="fr-FR" label="Français" />
-            <option value="de-DE" label="Deutsch" />
-            <option value="it-IT" label="Italiano" />
-            <option value="pt-BR" label="Português" />
-            <option value="ja-JP" label="日本語" />
-            <option value="zh-CN" label="中文" />
-            <option value="ko-KR" label="한국어" />
-            <option value="hi-IN" label="हिन्दी" />
-            <option value="ru-RU" label="Русский" />
-            <option value="ar-SA" label="العربية" />
-          </datalist>
+          <label className="sr-only" htmlFor="interface-language">{t('Idioma de la interfaz')}</label>
+          <select
+            id="interface-language"
+            className="interface-language-select"
+            value={interfaceLanguage}
+            onChange={(event) => setInterfaceLanguage(event.target.value)}
+            aria-label={t('Idioma de la interfaz')}
+            title={t('Idioma de la interfaz')}
+          >
+            {languageOptions.map((option) => <option key={option.code} value={option.code}>{option.name}</option>)}
+          </select>
           <button
             className="icon-button theme-toggle"
             type="button"
             onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-            aria-label={`Cambiar a tema ${theme === 'light' ? 'oscuro' : 'claro'}`}
-            title={`Cambiar a tema ${theme === 'light' ? 'oscuro' : 'claro'}`}
+            aria-label={t(theme === 'light' ? 'Cambiar a tema oscuro' : 'Cambiar a tema claro')}
+            title={t(theme === 'light' ? 'Cambiar a tema oscuro' : 'Cambiar a tema claro')}
           >
             {theme === 'light' ? '☾' : '☼'}
           </button>
-          <span className="updated-label">CLIMA · OPEN-METEO</span>
-          <button className="settings-button install-button" type="button" onClick={requestAppInstall} title={installPrompt ? 'Instalar aplicación' : 'Publica la app en HTTPS para instalarla'}>
-            <span aria-hidden="true">↓</span> Instalar
+          <span className="updated-label">{t('Clima · Open-Meteo')}</span>
+          <button className="settings-button install-button" type="button" onClick={requestAppInstall} title={t(installPrompt ? 'Instalar aplicación' : 'Publica la app en HTTPS para instalarla')}>
+            <span aria-hidden="true">↓</span> {t('Instalar')}
           </button>
         </div>
       </header>
-      {voiceStatus && <div className="voice-feedback" aria-hidden="true">{voiceStatus}</div>}
+      {voiceStatus && <div className="voice-feedback" aria-hidden="true">{t(voiceStatus)}</div>}
 
       <div className="tab-content" key={activeTab}>{activeTab === 'dashboard' ? <>
       <section className="welcome-row" id="inicio">
         <div>
-          <p className="eyebrow">TU DÍA, DE UN VISTAZO</p>
-          <h1>{getGreeting(currentTime)}<span className="heading-period">.</span></h1>
+          <p className="eyebrow">{t('Tu día, de un vistazo')}</p>
+          <h1>{getGreeting(currentTime, t)}<span className="heading-period">.</span></h1>
         </div>
         <div className="date-stamp">
           <span className="date-dot" />
-          <span>{new Intl.DateTimeFormat('es', { weekday: 'long', day: 'numeric', month: 'long' }).format(currentTime)}</span>
+          <span>{new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(currentTime)}</span>
           <span className="date-stamp-separator" aria-hidden="true">·</span>
-          <time className="current-time" dateTime={currentTime.toISOString()}>{new Intl.DateTimeFormat('es', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(currentTime)}</time>
+          <time className="current-time" dateTime={currentTime.toISOString()}>{new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(currentTime)}</time>
         </div>
       </section>
 
       {checklistAlerts.length > 0 && <section className="checklist-alert" role="alert">
         <div className="checklist-alert-icon" aria-hidden="true">!</div>
-        <div><strong>Mantenimiento: {checklistAlerts.length} {checklistAlerts.length === 1 ? 'tarea requiere' : 'tareas requieren'} atención</strong><span>{checklistAlerts[0].title}{checklistAlerts[0].endDate ? ` · límite ${new Intl.DateTimeFormat('es', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(checklistAlerts[0].endDate))}` : ''}</span></div>
-        <button type="button" onClick={() => setActiveTab('maintenance')}>Revisar lista</button>
+        <div><strong>{t(checklistAlerts.length === 1 ? 'Mantenimiento: {count} tarea requiere atención' : 'Mantenimiento: {count} tareas requieren atención', { count: checklistAlerts.length })}</strong><span>{checklistAlerts[0].title}{checklistAlerts[0].endDate ? ` · ${t('Límite').toLowerCase()} ${new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(checklistAlerts[0].endDate))}` : ''}</span></div>
+        <button type="button" onClick={() => setActiveTab('maintenance')}>{t('Revisar lista')}</button>
       </section>}
 
       <div className="dashboard-grid">
         <section className="weather-panel panel" aria-labelledby="weather-heading">
           <div className="panel-heading">
             <div>
-              <p className="eyebrow">EL TIEMPO AHORA</p>
-              <h2 id="weather-heading">Pronóstico local</h2>
+              <p className="eyebrow">{t('EL TIEMPO AHORA')}</p>
+              <h2 id="weather-heading">{t('Pronóstico local')}</h2>
             </div>
-            <span className={`live-tag ${weather ? 'is-live' : ''}`}><span />{weather ? 'EN VIVO' : 'SIN DATOS'}</span>
+            <span className={`live-tag ${weather ? 'is-live' : ''}`}><span />{t(weather ? 'EN VIVO' : 'SIN DATOS')}</span>
           </div>
 
           {weather ? (
             <div className="current-weather">
               <div className="current-main">
-                <WeatherIcon code={currentCondition?.icon} description={currentCondition?.description} className="current-weather-icon" />
+                <WeatherIcon code={currentCondition?.icon} description={t(currentCondition?.description || '')} className="current-weather-icon" />
                 <div>
                   <div className="temperature">{Math.round(weather.current.main.temp)}<span>°</span></div>
-                  <div className="condition">{weatherDescriptions[currentCondition?.main?.toLowerCase()] || currentCondition?.description}</div>
+                  <div className="condition">{t(weatherDescriptions[currentCondition?.main?.toLowerCase()] || currentCondition?.description)}</div>
                 </div>
               </div>
               <div className="weather-place">
                 <span className="pin-icon" aria-hidden="true">⌖</span>
-                <div><strong>{weather.current.name}{weather.current.sys.country ? `, ${weather.current.sys.country}` : ''}</strong><span>S según tu ubicación GPS</span></div>
+                <div><strong>{weather.current.name}{weather.current.sys.country ? `, ${weather.current.sys.country}` : ''}</strong><span>{t('S según tu ubicación GPS')}</span></div>
               </div>
               <div className="weather-metrics">
-                <div className="weather-metric"><span className="metric-icon humidity-icon" aria-hidden="true">◌</span><span>Humedad</span><strong>{weather.current.main.humidity}<small>%</small></strong></div>
-                <div className="weather-metric"><span className="metric-icon wind-icon" aria-hidden="true">↗</span><span>Viento</span><strong>{Math.round(weather.current.wind.speed * 3.6)}<small> km/h</small></strong></div>
-                <div className="weather-metric"><span className="metric-icon feels-icon" aria-hidden="true">≈</span><span>Sensación</span><strong>{Math.round(weather.current.main.feels_like)}<small>°</small></strong></div>
+                <div className="weather-metric"><span className="metric-icon humidity-icon" aria-hidden="true">◌</span><span>{t('Humedad')}</span><strong>{weather.current.main.humidity}<small>%</small></strong></div>
+                <div className="weather-metric"><span className="metric-icon wind-icon" aria-hidden="true">↗</span><span>{t('Viento')}</span><strong>{Math.round(weather.current.wind.speed * 3.6)}<small> km/h</small></strong></div>
+                <div className="weather-metric"><span className="metric-icon feels-icon" aria-hidden="true">≈</span><span>{t('Sensación')}</span><strong>{Math.round(weather.current.main.feels_like)}<small>°</small></strong></div>
               </div>
             </div>
           ) : (
             <div className="weather-empty">
               <div className="weather-empty-symbol" aria-hidden="true">☀</div>
-              <div><strong>El cielo está por descubrirse</strong><p>{weatherMessage}</p></div>
+              <div><strong>{t('El cielo está por descubrirse')}</strong><p>{t(weatherMessage)}</p></div>
             </div>
           )}
         </section>
 
         <section className="forecast-panel panel" aria-labelledby="forecast-heading">
           <div className="panel-heading forecast-heading">
-            <div><p className="eyebrow">LOS PRÓXIMOS DÍAS</p><h2 id="forecast-heading">Pronóstico 3 días</h2></div>
-            <span className="forecast-range">3 DÍAS</span>
+            <div><p className="eyebrow">{t('LOS PRÓXIMOS DÍAS')}</p><h2 id="forecast-heading">{t('Pronóstico 3 días')}</h2></div>
+            <span className="forecast-range">{t('3 DÍAS')}</span>
           </div>
           {weather?.days?.length ? (
             <div className="forecast-list">
               {weather.days.map((day, index) => {
                 const condition = day.weather[0]
                 const date = new Date(`${day.localDate}T12:00:00`)
-                const weekday = new Intl.DateTimeFormat('es', { weekday: 'long' }).format(date)
+                const weekday = new Intl.DateTimeFormat(locale, { weekday: 'long' }).format(date)
                 return <article className="forecast-day" key={day.localDate}>
-                  <div className="forecast-day-name"><strong>{index === 0 ? `Hoy · ${weekday}` : weekday}</strong><span>{new Intl.DateTimeFormat('es', { day: 'numeric', month: 'short' }).format(date)}</span></div>
-                  <WeatherIcon code={condition.icon} description={condition.description} className="forecast-icon" />
-                  <span className="forecast-condition">{weatherDescriptions[condition.main.toLowerCase()] || condition.description}</span>
+                  <div className="forecast-day-name"><strong>{index === 0 ? `${t('Hoy')} · ${weekday}` : weekday}</strong><span>{new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(date)}</span></div>
+                  <WeatherIcon code={condition.icon} description={t(condition.description)} className="forecast-icon" />
+                  <span className="forecast-condition">{t(weatherDescriptions[condition.main.toLowerCase()] || condition.description)}</span>
                   <div className="forecast-temperature"><strong>{Math.round(day.main.temp_max)}°</strong><span>{Math.round(day.main.temp_min)}°</span></div>
-                  <div className="forecast-humidity" title="Humedad"><span aria-hidden="true">◌</span> {day.main.humidity}%</div>
+                  <div className="forecast-humidity" title={t('Humedad')}><span aria-hidden="true">◌</span> {day.main.humidity}%</div>
                 </article>
               })}
             </div>
           ) : (
             <div className="forecast-placeholder">
               <span className="placeholder-sun" aria-hidden="true">☼</span>
-              <span>El pronóstico aparecerá aquí cuando se conecte el clima.</span>
+              <span>{t('El pronóstico aparecerá aquí cuando se conecte el clima.')}</span>
             </div>
           )}
         </section>
 
         <section className="gps-panel panel" aria-labelledby="gps-heading">
           <div className="panel-heading compact-heading">
-            <div><p className="eyebrow">MOVIMIENTO</p><h2 id="gps-heading">Velocidad GPS</h2></div>
-            <span className={`signal-indicator ${gpsActive ? 'active' : ''}`} title={locationStatus}><span /></span>
+            <div><p className="eyebrow">{t('MOVIMIENTO')}</p><h2 id="gps-heading">{t('Velocidad GPS')}</h2></div>
+            <span className={`signal-indicator ${gpsActive ? 'active' : ''}`} title={t(locationStatus)}><span /></span>
           </div>
-          <div className="speedometer" aria-label={`Velocidad: ${speedValue} kilómetros por hora`}>
+          <div className="speedometer" aria-label={t('Velocidad: {speed} kilómetros por hora', { speed: speedValue })}>
             <svg className="gauge-svg" viewBox="0 0 300 168" role="presentation" aria-hidden="true">
               <path className="gauge-track" d="M 35 145 A 115 115 0 0 1 265 145" />
               <path className="gauge-progress" d="M 35 145 A 115 115 0 0 1 265 145" style={{ strokeDasharray: 361.3, strokeDashoffset: 361.3 * (1 - gaugeProgress) }} />
@@ -985,87 +979,87 @@ function App() {
             <div className="speed-readout"><strong>{speedValue}</strong><span>km/h</span></div>
           </div>
           <div className="gps-data">
-            <div className="gps-status"><span className={`status-dot ${gpsActive ? 'active' : ''}`} />{locationStatus}</div>
+            <div className="gps-status"><span className={`status-dot ${gpsActive ? 'active' : ''}`} />{t(locationStatus)}</div>
             {!gpsActive && <div className="gps-permission-help">
               <p>{!window.isSecureContext
-                ? 'Abre el enlace HTTPS en el teléfono. Las direcciones HTTP de la red local no pueden solicitar ubicación.'
+                ? t('Abre el enlace HTTPS en el teléfono. Las direcciones HTTP de la red local no pueden solicitar ubicación.')
                 : locationStatus.includes('bloqueado')
-                  ? 'Permite la ubicación para este sitio en los ajustes del navegador y vuelve a intentarlo.'
-                  : 'Pulsa para solicitar permiso de ubicación al navegador.'}</p>
-              <button className="location-request-button" type="button" onClick={() => requestLocation(true)}>Solicitar ubicación</button>
+                  ? t('Permite la ubicación para este sitio en los ajustes del navegador y vuelve a intentarlo.')
+                  : t('Pulsa para solicitar permiso de ubicación al navegador.')}</p>
+              <button className="location-request-button" type="button" onClick={() => requestLocation(true)}>{t('Solicitar ubicación')}</button>
             </div>}
             <div className="coordinates">
-              <div><span>LATITUD</span><strong>{location ? location.latitude.toFixed(5) : '—'}</strong></div>
-              <div><span>LONGITUD</span><strong>{location ? location.longitude.toFixed(5) : '—'}</strong></div>
+              <div><span>{t('Latitud')}</span><strong>{location ? location.latitude.toFixed(5) : '—'}</strong></div>
+              <div><span>{t('Longitud')}</span><strong>{location ? location.longitude.toFixed(5) : '—'}</strong></div>
             </div>
           </div>
         </section>
 
         <section className="battery-panel panel" aria-labelledby="battery-heading">
           <div className="panel-heading compact-heading">
-            <div><p className="eyebrow">DISPOSITIVO</p><h2 id="battery-heading">Batería</h2></div>
-            <span className={`charging-badge ${battery?.charging ? 'charging' : ''}`} aria-label={battery?.charging ? 'Cargando' : 'Sin cargar'}>{battery?.charging ? '↯' : '▰'}</span>
+            <div><p className="eyebrow">{t('DISPOSITIVO')}</p><h2 id="battery-heading">{t('Batería')}</h2></div>
+            <span className={`charging-badge ${battery?.charging ? 'charging' : ''}`} aria-label={t(battery?.charging ? 'Cargando' : 'Sin cargar')}>{battery?.charging ? '↯' : '▰'}</span>
           </div>
           {battery?.unsupported ? (
-            <div className="battery-unavailable">La información de batería no está disponible en este navegador.</div>
+            <div className="battery-unavailable">{t('La información de batería no está disponible en este navegador.')}</div>
           ) : (
             <>
-              <div className="battery-level-row"><strong>{batteryPercent == null ? '—' : `${batteryPercent}%`}</strong><span>{battery?.charging ? 'Conectado · Cargando' : battery ? 'En uso' : 'Consultando dispositivo'}</span></div>
+              <div className="battery-level-row"><strong>{batteryPercent == null ? '—' : `${batteryPercent}%`}</strong><span>{t(battery?.charging ? 'Conectado · Cargando' : battery ? 'En uso' : 'Consultando dispositivo')}</span></div>
               <div className="battery-track"><span style={{ width: `${batteryPercent ?? 0}%` }} /></div>
-              <div className="battery-footer"><span>{battery ? (battery.charging ? 'Carga completa en' : 'Tiempo restante') : 'Estado de batería'}</span><strong>{battery ? formatDuration(battery.charging ? battery.chargingTime : battery.dischargingTime) : '—'}</strong></div>
+              <div className="battery-footer"><span>{t(battery ? (battery.charging ? 'Carga completa en' : 'Tiempo restante') : 'Estado de batería')}</span><strong>{battery ? formatDuration(battery.charging ? battery.chargingTime : battery.dischargingTime, locale) : '—'}</strong></div>
             </>
           )}
         </section>
 
         <section className="consumption-panel panel" aria-labelledby="consumption-heading">
           <div className="panel-heading compact-heading">
-            <div><p className="eyebrow">HISTORIAL LOCAL</p><h2 id="consumption-heading">Consumo</h2></div>
-            <button className="text-button clear-history-button" type="button" onClick={clearBatteryHistory} disabled={!batteryHistory.length}>Borrar</button>
+            <div><p className="eyebrow">{t('HISTORIAL LOCAL')}</p><h2 id="consumption-heading">{t('Consumo')}</h2></div>
+            <button className="text-button clear-history-button" type="button" onClick={clearBatteryHistory} disabled={!batteryHistory.length}>{t('Borrar')}</button>
           </div>
           <div className="consumption-summary">
             <strong>{consumptionRate == null ? '—' : `${consumptionRate.toFixed(1)}%/h`}</strong>
-            <span>Consumo medio estimado</span>
+            <span>{t('Consumo medio estimado')}</span>
           </div>
-          <p className="consumption-note">El historial se guarda solo en este dispositivo.</p>
+          <p className="consumption-note">{t('El historial se guarda solo en este dispositivo.')}</p>
           <details className="consumption-details">
-            <summary>Ver historial</summary>
+            <summary>{t('Ver historial')}</summary>
             <div className="consumption-details-content">
           {battery?.unsupported ? (
-            <p className="consumption-empty">Este navegador no ofrece datos de batería.</p>
+            <p className="consumption-empty">{t('Este navegador no ofrece datos de batería.')}</p>
           ) : batteryHistory.length ? (
             <ol className="consumption-history">
               {batteryHistory.slice(0, 6).map((sample) => <li key={sample.id}>
                 <span className="consumption-event">{sample.event}</span>
-                <span className="consumption-reading">{sample.level}% · {sample.charging ? 'Cargando' : 'En uso'}</span>
-                <time dateTime={sample.timestamp}>{new Intl.DateTimeFormat('es', { hour: '2-digit', minute: '2-digit' }).format(new Date(sample.timestamp))}</time>
+                <span className="consumption-reading">{sample.level}% · {t(sample.charging ? 'Cargando' : 'En uso')}</span>
+                <time dateTime={sample.timestamp}>{new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(new Date(sample.timestamp))}</time>
               </li>)}
             </ol>
           ) : (
-            <p className="consumption-empty">El registro aparecerá cuando cambie el nivel de batería.</p>
+            <p className="consumption-empty">{t('El registro aparecerá cuando cambie el nivel de batería.')}</p>
           )}
             </div>
           </details>
         </section>
       </div>
 
-      <footer className="dashboard-footer"><span><span className="footer-mark" />{assistantName.toUpperCase()} · DATOS PARA TU DÍA</span><span>Clima de Open-Meteo <span className="footer-separator">/</span> GPS del dispositivo</span>      </footer>
-      </> : activeTab === 'navigation' ? <NavigationView location={navigationLocation} speed={speed} locationStatus={locationStatus} requestLocation={requestLocation} onSpeechActivity={handleSpeechActivity} /> : activeTab === 'maintenance' ? <ChecklistView tasks={maintenanceTasks} setTasks={setMaintenanceTasks} /> : activeTab === 'storage' ? <StorageView /> : activeTab === 'youtube' ? <YoutubePlayer vehicleState={{ speedKmh: speed ?? 0, isMoving: (speed ?? 0) > 5, parkBrakeEngaged: true }} hidden={false} /> : <section className="feature-view multimedia-view" aria-labelledby="multimedia-heading">
-        <div className="feature-heading"><div><p className="eyebrow">A BORDO</p><h1 id="multimedia-heading">Multimedia</h1></div></div>
-        <div className="media-source-tabs" role="tablist" aria-label="Fuente de música">
-          <button id="local-audio-tab" type="button" role="tab" aria-selected={mediaSource === 'local'} aria-controls="local-audio-panel" onClick={() => setMediaSource('local')}>Archivos locales</button>
+      <footer className="dashboard-footer"><span><span className="footer-mark" />{assistantName.toUpperCase()} · {t('DATOS PARA TU DÍA')}</span><span>{t('Clima de Open-Meteo')} <span className="footer-separator">/</span> {t('GPS del dispositivo')}</span>      </footer>
+      </> : activeTab === 'navigation' ? <NavigationView location={navigationLocation} speed={speed} locationStatus={locationStatus} requestLocation={requestLocation} onSpeechActivity={handleSpeechActivity} t={t} locale={locale} /> : activeTab === 'maintenance' ? <ChecklistView tasks={maintenanceTasks} setTasks={setMaintenanceTasks} t={t} locale={locale} /> : activeTab === 'storage' ? <StorageView t={t} locale={locale} /> : activeTab === 'youtube' ? <YoutubePlayer vehicleState={{ speedKmh: speed ?? 0, isMoving: (speed ?? 0) > 5, parkBrakeEngaged: true }} hidden={false} t={t} /> : <section className="feature-view multimedia-view" aria-labelledby="multimedia-heading">
+        <div className="feature-heading"><div><p className="eyebrow">{t('A BORDO')}</p><h1 id="multimedia-heading">{t('Multimedia')}</h1></div></div>
+        <div className="media-source-tabs" role="tablist" aria-label={t('Fuente de música')}>
+          <button id="local-audio-tab" type="button" role="tab" aria-selected={mediaSource === 'local'} aria-controls="local-audio-panel" onClick={() => setMediaSource('local')}>{t('Archivos locales')}</button>
           <button id="spotify-tab" type="button" role="tab" aria-selected={mediaSource === 'spotify'} aria-controls="spotify-panel" onClick={() => setMediaSource('spotify')}>Spotify</button>
         </div>
         <div id="local-audio-panel" className="media-source-panel" role="tabpanel" aria-labelledby="local-audio-tab" hidden={mediaSource !== 'local'}>
-          <div className="media-player"><div className="media-art" aria-hidden="true"><span>♫</span><strong>{currentTrack ? 'LOCAL' : 'MÚSICA'}</strong></div><div className="media-content"><p className="eyebrow">MÚSICA A BORDO</p><h2>Archivos locales</h2><p>Selecciona archivos de audio de este dispositivo. No se envían a ningún servicio externo.</p><label className="field-label" htmlFor="local-audio-files">Archivos de música</label><input id="local-audio-files" className="api-input media-file-input" type="file" accept="audio/*,.mp3,.wav,.ogg,.oga,.opus,.m4a,.aac,.flac,.webm" multiple onChange={addAudioFiles} /><p className="track-name" title={currentTrack?.name || ''}>{currentTrack?.name || 'No hay pistas seleccionadas'}</p>{currentTrack && <p className="track-details">{currentTrackArtist} <span>·</span> {formatAudioDuration(currentTrackDuration)}</p>}{localMediaError && <p className="storage-error" role="alert">{localMediaError}</p>}<div className="media-controls"><button id="media-previous" type="button" className="media-control-button" onClick={() => changeTrack(-1)} disabled={!tracks.length} aria-label="Pista anterior" title="Pista anterior">|‹</button><button id="media-toggle" type="button" className="media-control-button media-play-button" onClick={toggleMediaPlayback} disabled={!currentTrack} aria-label={isMediaPlaying ? 'Pausar' : 'Reproducir'} title={isMediaPlaying ? 'Pausar' : 'Reproducir'}>{isMediaPlaying ? 'Ⅱ' : '▶'}</button><button id="media-next" type="button" className="media-control-button" onClick={() => changeTrack(1)} disabled={!tracks.length} aria-label="Siguiente pista" title="Siguiente pista">›|</button><label className="volume-control"><span>Volumen</span><input type="range" min="0" max="1" step="0.01" value={volume} onChange={(event) => setVolume(Number(event.target.value))} aria-label="Volumen" /></label></div>{tracks.length > 0 && <ol className="media-track-list" aria-label="Lista de pistas">{tracks.map((track, index) => <li key={track.url}><button type="button" onClick={() => { setActiveTrackIndex(index); setIsMediaPlaying(false) }} aria-current={activeTrackIndex === index ? 'true' : undefined}><span>{track.name}<small>{track.artist} · {formatAudioDuration(track.duration)}</small></span></button></li>)}</ol>}</div></div>
+          <div className="media-player"><div className="media-art" aria-hidden="true"><span>♫</span><strong>{t(currentTrack ? 'LOCAL' : 'MÚSICA')}</strong></div><div className="media-content"><p className="eyebrow">{t('MÚSICA A BORDO')}</p><h2>{t('Archivos locales')}</h2><p>{t('Selecciona archivos de audio de este dispositivo. No se envían a ningún servicio externo.')}</p><label className="field-label" htmlFor="local-audio-files">{t('Archivos de música')}</label><input id="local-audio-files" className="api-input media-file-input" type="file" accept="audio/*,.mp3,.wav,.ogg,.oga,.opus,.m4a,.aac,.flac,.webm" multiple onChange={addAudioFiles} /><p className="track-name" title={currentTrack?.name || ''}>{currentTrack?.name || t('No hay pistas seleccionadas')}</p>{currentTrack && <p className="track-details">{currentTrackArtist} <span>·</span> {formatAudioDuration(currentTrackDuration)}</p>}{localMediaError && <p className="storage-error" role="alert">{t(localMediaError)}</p>}<div className="media-controls"><button id="media-previous" type="button" className="media-control-button" onClick={() => changeTrack(-1)} disabled={!tracks.length} aria-label={t('Pista anterior')} title={t('Pista anterior')}>|‹</button><button id="media-toggle" type="button" className="media-control-button media-play-button" onClick={toggleMediaPlayback} disabled={!currentTrack} aria-label={t(isMediaPlaying ? 'Pausar' : 'Reproducir')} title={t(isMediaPlaying ? 'Pausar' : 'Reproducir')}>{isMediaPlaying ? 'Ⅱ' : '▶'}</button><button id="media-next" type="button" className="media-control-button" onClick={() => changeTrack(1)} disabled={!tracks.length} aria-label={t('Siguiente pista')} title={t('Siguiente pista')}>›|</button><label className="volume-control"><span>{t('Volumen')}</span><input type="range" min="0" max="1" step="0.01" value={volume} onChange={(event) => setVolume(Number(event.target.value))} aria-label={t('Volumen')} /></label></div>{tracks.length > 0 && <ol className="media-track-list" aria-label={t('Lista de pistas')}>{tracks.map((track, index) => <li key={track.url}><button type="button" onClick={() => { setActiveTrackIndex(index); setIsMediaPlaying(false) }} aria-current={activeTrackIndex === index ? 'true' : undefined}><span>{track.name}<small>{track.artist} · {formatAudioDuration(track.duration)}</small></span></button></li>)}</ol>}</div></div>
         </div>
         <div id="spotify-panel" role="tabpanel" aria-labelledby="spotify-tab" hidden={mediaSource !== 'spotify'}>
-          <SpotifyPlayer hidden={mediaSource !== 'spotify'} ducked={isNavigationSpeaking} />
+          <SpotifyPlayer hidden={mediaSource !== 'spotify'} ducked={isNavigationSpeaking} t={t} locale={locale} />
         </div>
       </section>}</div>
-      <audio ref={audioRef} hidden className="audio-controls" src={currentTrack?.url} preload="metadata" onLoadedMetadata={updateTrackDuration} onError={() => setLocalMediaError('El navegador no puede leer o reproducir este archivo de audio.')} onPlay={() => { setIsMediaPlaying(true); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing' }} onPause={() => { setIsMediaPlaying(false); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused' }} onEnded={() => changeTrack(1, true)}>Tu navegador no admite la reproducción de audio.</audio>
+      <audio ref={audioRef} hidden className="audio-controls" src={currentTrack?.url} preload="metadata" onLoadedMetadata={updateTrackDuration} onError={() => setLocalMediaError('El navegador no puede leer o reproducir este archivo de audio.')} onPlay={() => { setIsMediaPlaying(true); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing' }} onPause={() => { setIsMediaPlaying(false); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused' }} onEnded={() => changeTrack(1, true)}>{t('Tu navegador no admite la reproducción de audio.')}</audio>
 
     </main>
-    <nav className="side-navigation" aria-label="Secciones principales">{tabs.map((tab) => <button className={`nav-tab ${activeTab === tab.id ? 'active' : ''}`} type="button" key={tab.id} onClick={() => selectTab(tab.id)} aria-current={activeTab === tab.id ? 'page' : undefined} title={tab.label}><span className="nav-icon" aria-hidden="true">{tab.icon}</span><span className="nav-label">{tab.label}</span></button>)}</nav>
+    <nav className="side-navigation" aria-label={t('Secciones principales')}>{tabs.map((tab) => <button className={`nav-tab ${activeTab === tab.id ? 'active' : ''}`} type="button" key={tab.id} onClick={() => selectTab(tab.id)} aria-current={activeTab === tab.id ? 'page' : undefined} title={tab.label}><span className="nav-icon" aria-hidden="true">{tab.icon}</span><span className="nav-label">{tab.label}</span></button>)}</nav>
     </div>
   )
 }
