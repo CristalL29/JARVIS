@@ -49,7 +49,7 @@ function formatSpotifyDuration(milliseconds) {
   return `${Math.floor(totalSeconds / 60)}:${String(totalSeconds % 60).padStart(2, '0')}`
 }
 
-function SpotifyPlayer({ hidden, ducked = false, t }) {
+function SpotifyPlayer({ hidden, ducked = false, t, onVoiceControlsReady }) {
   const [isConnected, setIsConnected] = useState(() => Boolean(sessionStorage.getItem(TOKEN_STORAGE_KEY)))
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
@@ -217,7 +217,7 @@ function SpotifyPlayer({ hidden, ducked = false, t }) {
   const playTrack = async (track) => {
     if (!deviceId) {
       setError('Espera a que el reproductor de Spotify esté listo.')
-      return
+      return false
     }
     setError('')
     try {
@@ -227,20 +227,110 @@ function SpotifyPlayer({ hidden, ducked = false, t }) {
       })
       setCurrentTrack(track)
       setIsPlaying(true)
+      return true
     } catch (playError) {
       setError(playError.message || 'No se pudo reproducir esta canción.')
+      return false
     }
   }
 
   const runPlayerAction = async (action) => {
-    if (!playerRef.current) return
+    if (!playerRef.current) return false
     setError('')
     try {
       await playerRef.current[action]()
+      return true
     } catch (playerError) {
       setError(playerError.message || 'No se pudo controlar la reproducción.')
+      return false
     }
   }
+
+  const changeTrack = async (direction) => {
+    if (!deviceId || !playerRef.current) {
+      setError('Espera a que el reproductor de Spotify esté listo.')
+      return false
+    }
+
+    if (results.length) {
+      const currentIndex = results.findIndex((track) => track.id === currentTrack?.id)
+      const startIndex = currentIndex < 0
+        ? (direction > 0 ? -1 : 0)
+        : currentIndex
+      const nextIndex = (startIndex + direction + results.length) % results.length
+      return playTrack(results[nextIndex])
+    }
+
+    return runPlayerAction(direction > 0 ? 'nextTrack' : 'previousTrack')
+  }
+
+  const executeVoiceCommand = async (command) => {
+    setError('')
+    try {
+      if (!isConnected) throw new Error('Conecta tu cuenta de Spotify antes de usar los comandos de música.')
+
+      if (command.type === 'play') {
+        const response = await spotifyRequest(`/search?${new URLSearchParams({ q: command.query, type: 'track', limit: '5' })}`)
+        const track = response.tracks.items[0]
+        if (!track) throw new Error(`No encontré “${command.query}” en Spotify.`)
+        if (!deviceId) throw new Error('El reproductor de Spotify todavía no está listo. Espera un momento e inténtalo otra vez.')
+        await spotifyRequest(`/me/player/play?device_id=${encodeURIComponent(deviceId)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ uris: [track.uri] }),
+        })
+        setSearch(command.query)
+        setResults(response.tracks.items)
+        setCurrentTrack(track)
+        setIsPlaying(true)
+        return `Reproduciendo ${track.name} de ${track.artists.map((artist) => artist.name).join(', ')}.`
+      }
+
+      const player = playerRef.current
+      if (!deviceId || !player) throw new Error('El reproductor de Spotify todavía no está listo. Espera un momento e inténtalo otra vez.')
+
+      if (command.type === 'pause') {
+        await player.pause()
+        return 'Spotify en pausa.'
+      }
+      if (command.type === 'resume') {
+        await player.resume()
+        return 'Reanudando Spotify.'
+      }
+      if (command.type === 'next') {
+        if (!await changeTrack(1)) throw new Error('Spotify no pudo cambiar a la siguiente canción.')
+        return 'Siguiente canción.'
+      }
+      if (command.type === 'previous') {
+        if (!await changeTrack(-1)) throw new Error('Spotify no pudo cambiar a la canción anterior.')
+        return 'Canción anterior.'
+      }
+      if (command.type === 'rewind') {
+        const state = await player.getCurrentState()
+        if (!state) throw new Error('No hay una canción activa para retroceder.')
+        await player.seek(Math.max(0, state.position - command.seconds * 1000))
+        return `Retrocedí ${command.seconds} segundos.`
+      }
+      if (command.type === 'volume-up' || command.type === 'volume-down' || command.type === 'set-volume') {
+        const nextVolume = command.type === 'set-volume'
+          ? command.percent / 100
+          : Math.max(0, Math.min(1, volumeRef.current + (command.type === 'volume-up' ? 0.1 : -0.1)))
+        volumeRef.current = nextVolume
+        setVolume(nextVolume)
+        await player.setVolume(nextVolume * (duckedRef.current ? 0.2 : 1))
+        return `Volumen al ${Math.round(nextVolume * 100)} por ciento.`
+      }
+      throw new Error('No reconocí ese comando de Spotify.')
+    } catch (commandError) {
+      setError(commandError.message || 'No se pudo ejecutar el comando de Spotify.')
+      throw commandError
+    }
+  }
+
+  useEffect(() => {
+    onVoiceControlsReady?.(isConnected ? { execute: executeVoiceCommand } : null)
+  })
+
+  useEffect(() => () => onVoiceControlsReady?.(null), [onVoiceControlsReady])
 
   return <section className="media-player spotify-player media-source-panel" aria-label={t('Reproductor de Spotify')} hidden={hidden}>
     <div className="media-art spotify-art" aria-hidden="true"><span>♫</span><strong>SPOTIFY</strong></div>
@@ -269,9 +359,9 @@ function SpotifyPlayer({ hidden, ducked = false, t }) {
           <small>{formatSpotifyDuration(currentTrack.duration_ms)}</small>
         </div>}
         <div className="media-controls spotify-controls">
-          <button className="media-control-button" type="button" onClick={() => runPlayerAction('previousTrack')} disabled={!deviceId} aria-label={t('Canción anterior')} title={t('Canción anterior')}>|‹</button>
+          <button className="media-control-button" type="button" onClick={() => changeTrack(-1)} disabled={!deviceId} aria-label={t('Canción anterior')} title={t('Canción anterior')}>|‹</button>
           <button className="media-control-button media-play-button" type="button" onClick={() => runPlayerAction('togglePlay')} disabled={!deviceId} aria-label={t(isPlaying ? 'Pausar Spotify' : 'Reproducir Spotify')} title={t(isPlaying ? 'Pausar' : 'Reproducir')}>{isPlaying ? 'Ⅱ' : '▶'}</button>
-          <button className="media-control-button" type="button" onClick={() => runPlayerAction('nextTrack')} disabled={!deviceId} aria-label={t('Siguiente canción')} title={t('Siguiente canción')}>›|</button>
+          <button className="media-control-button" type="button" onClick={() => changeTrack(1)} disabled={!deviceId} aria-label={t('Siguiente canción')} title={t('Siguiente canción')}>›|</button>
           <label className="volume-control"><span>{t('Volumen')}</span><input type="range" min="0" max="1" step="0.01" value={volume} onChange={(event) => {
             const nextVolume = Number(event.target.value)
             volumeRef.current = nextVolume

@@ -8,12 +8,8 @@ import SpotifyPlayer from './SpotifyPlayer.jsx'
 import YoutubePlayer from './YoutubePlayer.jsx'
 import { getChecklistAlerts, loadChecklistTasks, saveChecklistTasks, sendChecklistNotification } from './checklistService.js'
 import { getSpeedAlertTransition, SPEED_ALERT_THRESHOLD } from './speedAlerts.js'
-import {
-  chooseReadingVoice,
-  getVoiceDestination,
-  getWakeWordCommand,
-  prepareSpeechText,
-} from './voiceAssistant.js'
+import { parseSpotifyVoiceCommand } from './spotifyVoice.js'
+import { getVoiceDestination, getWakeWordCommand } from './voiceAssistant.js'
 
 const assistantName = 'JARVIS'
 let pendingInstallPrompt = null
@@ -200,12 +196,15 @@ function App() {
   const voiceCommandHandlerRef = useRef(null)
   const voiceRecognitionStarterRef = useRef(null)
   const speakWithReadingVoiceRef = useRef(null)
+  const spotifyVoiceControlsRef = useRef(null)
   const pendingVoiceReplyRef = useRef('')
-  const awaitingVoiceCommandRef = useRef(false)
   const voiceAssistantActiveRef = useRef(false)
   const voiceRestartTimerRef = useRef(null)
   const voiceRestartDelayRef = useRef(500)
   const voiceRequestSequenceRef = useRef(0)
+  const registerSpotifyVoiceControls = useCallback((controls) => {
+    spotifyVoiceControlsRef.current = controls
+  }, [])
   const [maintenanceTasks, setMaintenanceTasks] = useState(loadChecklistTasks)
   const checklistAlerts = getChecklistAlerts(maintenanceTasks)
   const [checklistNotificationSent, setChecklistNotificationSent] = useState(false)
@@ -525,7 +524,6 @@ function App() {
     if (!enabled) {
       voiceAssistantActiveRef.current = false
       pendingVoiceReplyRef.current = ''
-      awaitingVoiceCommandRef.current = false
       window.clearTimeout(voiceRestartTimerRef.current)
       voiceRecognitionRef.current?.stop()
       voiceRecognitionRef.current = null
@@ -666,7 +664,7 @@ function App() {
   }
   const setReadingVoice = useCallback((utterance) => {
     utterance.lang = locale
-    const matchingVoice = chooseReadingVoice(window.speechSynthesis, interfaceLanguage)
+    const matchingVoice = window.speechSynthesis.getVoices().find((voice) => voice.lang.toLowerCase().startsWith(interfaceLanguage))
     if (matchingVoice) utterance.voice = matchingVoice
   }, [interfaceLanguage, locale])
   const speakWithReadingVoice = useCallback((text, onFinished) => {
@@ -675,11 +673,8 @@ function App() {
       return
     }
     window.speechSynthesis.cancel()
-    const utterance = new SpeechSynthesisUtterance(prepareSpeechText(text))
+    const utterance = new SpeechSynthesisUtterance(text)
     setReadingVoice(utterance)
-    utterance.rate = 0.94
-    utterance.pitch = 1.04
-    utterance.volume = 1
     let finished = false
     const finish = () => {
       if (finished) return
@@ -853,11 +848,8 @@ function App() {
     const pageSummary = getActiveScreenSummary()
     if (!pageSummary) return
     window.speechSynthesis.cancel()
-    const utterance = new SpeechSynthesisUtterance(prepareSpeechText(pageSummary))
+    const utterance = new SpeechSynthesisUtterance(pageSummary)
     setReadingVoice(utterance)
-    utterance.rate = 0.94
-    utterance.pitch = 1.04
-    utterance.volume = 1
     utterance.onend = () => setIsReading(false)
     utterance.onerror = () => setIsReading(false)
     setIsReading(true)
@@ -865,7 +857,7 @@ function App() {
     window.speechSynthesis.speak(utterance)
   }
   const processVoiceTranscript = (transcript, recognition) => {
-    const wakeCommand = getWakeWordCommand(transcript, awaitingVoiceCommandRef.current)
+    const wakeCommand = getWakeWordCommand(transcript)
     if (!wakeCommand) return false
     const { command } = wakeCommand
     const finishWithReply = (reply) => {
@@ -875,11 +867,40 @@ function App() {
     }
 
     if (!command) {
-      awaitingVoiceCommandRef.current = true
       finishWithReply(t('Sí, te escucho. ¿Qué necesitas?'))
       return true
     }
-    awaitingVoiceCommandRef.current = false
+
+    const spotifyCommand = parseSpotifyVoiceCommand(command)
+    if (spotifyCommand) {
+      const controls = spotifyVoiceControlsRef.current
+      setActiveTab('multimedia')
+      setMediaSource('spotify')
+      if (!controls) {
+        finishWithReply(t('Conecta tu cuenta de Spotify en Multimedia para poder controlar la música.'))
+        return true
+      }
+
+      isSpeechSpeakingRef.current = true
+      recognition.stop()
+      const finishSpotifyCommand = (reply) => {
+        setVoiceStatus(reply)
+        if (!voiceAssistantActiveRef.current) {
+          isSpeechSpeakingRef.current = false
+          return
+        }
+        const speak = speakWithReadingVoiceRef.current
+        if (speak) speak(reply, () => scheduleVoiceRecognitionRestart())
+        else {
+          isSpeechSpeakingRef.current = false
+          scheduleVoiceRecognitionRestart()
+        }
+      }
+      controls.execute(spotifyCommand)
+        .then(finishSpotifyCommand)
+        .catch((error) => finishSpotifyCommand(error.message || t('No se pudo ejecutar el comando de Spotify.')))
+      return true
+    }
 
     const requestedDestination = getVoiceDestination(command)
     if (requestedDestination) {
@@ -957,11 +978,6 @@ function App() {
       setVoiceStatus(t('El reconocimiento de voz no está disponible en este navegador.'))
       return
     }
-    if (!navigator.onLine) {
-      setVoiceStatus(t('Sin conexión. Jarvis retomará el reconocimiento cuando vuelva Internet.'))
-      scheduleVoiceRecognitionRestart(4000)
-      return
-    }
 
     const recognition = new Recognition()
     recognition.lang = locale
@@ -980,20 +996,8 @@ function App() {
     }
     recognition.onerror = (event) => {
       if (event.error === 'network') {
-        window.clearTimeout(voiceRestartTimerRef.current)
-        voiceAssistantActiveRef.current = false
-        awaitingVoiceCommandRef.current = false
-        pendingVoiceReplyRef.current = ''
-        if (voiceRecognitionRef.current === recognition) {
-          voiceRecognitionRef.current = null
-        }
-        setIsVoiceAssistantActive(false)
-        setVoiceStatus(t('El servicio de reconocimiento no está disponible. Comprueba tu conexión, actualiza el navegador o vuelve a iniciar Jarvis por voz.'))
-        try {
-          recognition.abort()
-        } catch {
-          recognition.stop()
-        }
+        voiceRestartDelayRef.current = 3000
+        setVoiceStatus(t('El servicio de reconocimiento de voz no responde. Reintentando…'))
         return
       }
       if (event.error === 'no-speech') return
@@ -1071,7 +1075,6 @@ function App() {
     }
 
     voiceAssistantActiveRef.current = true
-    awaitingVoiceCommandRef.current = false
     pendingVoiceReplyRef.current = ''
     setIsVoiceAssistantActive(true)
     setVoiceGuidanceEnabled(true)
@@ -1100,7 +1103,6 @@ function App() {
 
   const stopVoiceAssistant = () => {
     voiceAssistantActiveRef.current = false
-    awaitingVoiceCommandRef.current = false
     pendingVoiceReplyRef.current = ''
     window.clearTimeout(voiceRestartTimerRef.current)
     voiceRecognitionRef.current?.stop()
@@ -1350,7 +1352,7 @@ function App() {
           <div className="media-player"><div className="media-art" aria-hidden="true"><span>♫</span><strong>{t(currentTrack ? 'LOCAL' : 'MÚSICA')}</strong></div><div className="media-content"><p className="eyebrow">{t('MÚSICA A BORDO')}</p><h2>{t('Archivos locales')}</h2><p>{t('Selecciona archivos de audio de este dispositivo. No se envían a ningún servicio externo.')}</p><label className="field-label" htmlFor="local-audio-files">{t('Archivos de música')}</label><input id="local-audio-files" className="api-input media-file-input" type="file" accept="audio/*,.mp3,.wav,.ogg,.oga,.opus,.m4a,.aac,.flac,.webm" multiple onChange={addAudioFiles} /><p className="track-name" title={currentTrack?.name || ''}>{currentTrack?.name || t('No hay pistas seleccionadas')}</p>{currentTrack && <p className="track-details">{currentTrackArtist} <span>·</span> {formatAudioDuration(currentTrackDuration)}</p>}{localMediaError && <p className="storage-error" role="alert">{t(localMediaError)}</p>}<div className="media-controls"><button id="media-previous" type="button" className="media-control-button" onClick={() => changeTrack(-1)} disabled={!tracks.length} aria-label={t('Pista anterior')} title={t('Pista anterior')}>|‹</button><button id="media-toggle" type="button" className="media-control-button media-play-button" onClick={toggleMediaPlayback} disabled={!currentTrack} aria-label={t(isMediaPlaying ? 'Pausar' : 'Reproducir')} title={t(isMediaPlaying ? 'Pausar' : 'Reproducir')}>{isMediaPlaying ? 'Ⅱ' : '▶'}</button><button id="media-next" type="button" className="media-control-button" onClick={() => changeTrack(1)} disabled={!tracks.length} aria-label={t('Siguiente pista')} title={t('Siguiente pista')}>›|</button><label className="volume-control"><span>{t('Volumen')}</span><input type="range" min="0" max="1" step="0.01" value={volume} onChange={(event) => setVolume(Number(event.target.value))} aria-label={t('Volumen')} /></label></div>{tracks.length > 0 && <ol className="media-track-list" aria-label={t('Lista de pistas')}>{tracks.map((track, index) => <li key={track.url}><button type="button" onClick={() => { setActiveTrackIndex(index); setIsMediaPlaying(false) }} aria-current={activeTrackIndex === index ? 'true' : undefined}><span>{track.name}<small>{track.artist} · {formatAudioDuration(track.duration)}</small></span></button></li>)}</ol>}</div></div>
         </div>
         <div id="spotify-panel" role="tabpanel" aria-labelledby="spotify-tab" hidden={mediaSource !== 'spotify'}>
-          <SpotifyPlayer hidden={mediaSource !== 'spotify'} ducked={isNavigationSpeaking} t={t} locale={locale} />
+          <SpotifyPlayer hidden={mediaSource !== 'spotify'} ducked={isNavigationSpeaking} t={t} locale={locale} onVoiceControlsReady={registerSpotifyVoiceControls} />
         </div>
       </section>}</div>
       <audio ref={audioRef} hidden className="audio-controls" src={currentTrack?.url} preload="metadata" onLoadedMetadata={updateTrackDuration} onError={() => setLocalMediaError('El navegador no puede leer o reproducir este archivo de audio.')} onPlay={() => { setIsMediaPlaying(true); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing' }} onPause={() => { setIsMediaPlaying(false); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused' }} onEnded={() => changeTrack(1, true)}>{t('Tu navegador no admite la reproducción de audio.')}</audio>
